@@ -1,0 +1,44 @@
+# --- Operating system ---
+.DS_Store
+._*
+Thumbs.db
+Desktop.ini
+
+# --- Node ---
+node_modules/
+dist/
+*.tgz
+*.tsbuildinfo
+npm-debug.log*
+
+# --- Editors / IDE ---
+.vscode/*
+!.vscode/launch.json
+!.vscode/tasks.json
+.idea/
+*.swp
+*.swo
+
+# --- Environment / secrets ---
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# --- AI assistants / tooling (do not commit) ---
+.claude/
+CLAUDE.md
+CLAUDE.local.md
+AGENTS.md
+MEMORY.md
+.cursor/
+.cursorrules
+.aider*
+.codex/
+.gemini/
+GEMINI.md
+.mcp.json
+
+# --- Work/planning files ---
+work/
