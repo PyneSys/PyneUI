@@ -21,6 +21,27 @@ embedder only through messages, over a `Host` from `@pynesys/pyne-ui/host`:
 Every component posts `{ type: 'ready', protocol }` first. `protocol` is the
 version of that component's message contract.
 
+Components style themselves with `--pc-*` theme tokens and read the light or
+dark scheme from `data-pc-scheme` on the root element (`@pynesys/pyne-ui/theme`).
+In VS Code the tokens map 1:1 to the `--vscode-*` variables; a web host sets
+them from its own design tokens.
+
+## What is in it
+
+| Import                               | What                                                         |
+|--------------------------------------|--------------------------------------------------------------|
+| `@pynesys/pyne-ui/host`              | the message channel between a component and its embedder     |
+| `@pynesys/pyne-ui/theme`             | the theme tokens, the VS Code map, a web host's theme        |
+| `@pynesys/pyne-ui/chart`             | the chart's messages, run records and page template (no DOM) |
+| `@pynesys/pyne-ui/chart/chart.js`    | the chart page bundle                                        |
+| `@pynesys/pyne-ui/chart/chart.html`  | the chart page for a web app's iframe, next to `chart.js`    |
+| `@pynesys/pyne-ui/chart/internal`    | pure helpers of the chart page, for PyneIDE's tests          |
+| `@pynesys/pyne-ui/data`              | timeframes and provider strings                              |
+| `@pynesys/pyne-ui/tooltip`           | hover tooltips for a webview page                            |
+
+A web app loads `chart.html` into an iframe and passes the theme in the URL
+fragment: `chart.html#{"scheme":"dark","vars":{"editor-background":"#171E1B"}}`.
+
 ## Using it
 
 Both products depend on a release tag through git:
@@ -31,6 +52,12 @@ Both products depend on a release tag through git:
 
 npm clones the tag, runs `prepare` (the build) and installs the result; the
 lockfile pins the commit.
+
+npm 12 refuses git dependencies by default, so the consumer's `.npmrc` needs:
+
+```ini
+allow-git=root
+```
 
 ## Development
 
