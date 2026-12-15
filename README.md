@@ -30,17 +30,27 @@ them from its own design tokens.
 
 | Import                               | What                                                         |
 |--------------------------------------|--------------------------------------------------------------|
-| `@pynesys/pyne-ui/host`              | the message channel between a component and its embedder     |
+| `@pynesys/pyne-ui/host`              | the message channel between a component and its embedder    |
 | `@pynesys/pyne-ui/theme`             | the theme tokens, the VS Code map, a web host's theme        |
 | `@pynesys/pyne-ui/chart`             | the chart's messages, run records and page template (no DOM) |
 | `@pynesys/pyne-ui/chart/chart.js`    | the chart page bundle                                        |
 | `@pynesys/pyne-ui/chart/chart.html`  | the chart page for a web app's iframe, next to `chart.js`    |
 | `@pynesys/pyne-ui/chart/internal`    | pure helpers of the chart page, for PyneIDE's tests          |
 | `@pynesys/pyne-ui/data`              | timeframes and provider strings                              |
+| `@pynesys/pyne-ui/editor`            | Pine Script for CodeMirror 6 and the Pine language server    |
 | `@pynesys/pyne-ui/tooltip`           | hover tooltips for a webview page                            |
 
 A web app loads `chart.html` into an iframe and passes the theme in the URL
 fragment: `chart.html#{"scheme":"dark","vars":{"editor-background":"#171E1B"}}`.
+
+The editor module gives a web app's CodeMirror editor Pine Script: `pine()` for
+the syntax and its colours, `scriptHighlightStyle` for other languages in the
+same colours, and `startPineLs(url)` + `pineLsClient(worker)` to connect the
+Pine language server's browser build, which a web app loads at runtime. The
+colours come from `--pe-syntax-*` CSS variables (`keyword`, `type`, `function`,
+`property`, `constant`, `string`, `comment`, `meta`, `operator`) that the host
+sets for its light and dark scheme. The CodeMirror packages are peer
+dependencies, so the app and the package share one copy.
 
 ## Using it
 
