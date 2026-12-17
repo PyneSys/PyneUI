@@ -755,6 +755,7 @@ ${(opts.headScripts ?? []).map((script) => scriptTag(script, opts.nonce) + '\n')
     background: var(--pc-editor-background);
     color: var(--pc-editor-foreground);
   }
+  #bottom[hidden] { display: none; }
   #bottom.collapsed {
     height: 27px; border-top: 1px solid var(--pc-panel-border, #444);
   }
@@ -1100,15 +1101,15 @@ ${opts.embedded ? CELL_GROUP : CSV_GROUP}
 </div>
 <div id="panel-splitter" role="separator" aria-orientation="horizontal"
      aria-label="Resize chart and bottom panel" tabindex="0" hidden></div>
-<div id="bottom" class="collapsed">
+<div id="bottom" class="collapsed" hidden>
   <div class="tab-bar">
-    <button id="tab-performance" hidden>Performance</button>
+    <button id="tab-performance">Performance</button>
     <button id="tab-trades" class="active">Trades</button>
     <button id="tab-stats">Stats</button>
     <button id="tab-robustness" hidden>Robustness</button>
     <span class="spacer"></span>
     <button id="strategy-properties" title="Strategy properties: capital, order size, costs"
-            aria-label="Strategy properties" hidden>⚙</button>
+            aria-label="Strategy properties">⚙</button>
     <button id="tab-toggle" title="Show/hide panel">▴</button>
   </div>
   <div class="tab-body" id="tab-body"></div>

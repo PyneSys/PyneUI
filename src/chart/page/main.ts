@@ -3238,8 +3238,10 @@ function setBottomPanelHeight(height: number): void {
 function setCollapsed(collapsed: boolean): void {
   if (!bottomEl) return;
   bottomEl.classList.toggle('collapsed', collapsed);
-  if (panelSplitterEl) panelSplitterEl.hidden = collapsed;
+  if (panelSplitterEl) panelSplitterEl.hidden = collapsed || bottomEl.hidden;
   if (tabToggleEl) tabToggleEl.textContent = collapsed ? '▴' : '▾';
+  // A hidden panel measures 0: it keeps its height until it shows again
+  if (bottomEl.hidden) return;
   if (!collapsed) {
     const currentHeight = bottomPanelHeight ?? bottomEl.getBoundingClientRect().height;
     setBottomPanelHeight(currentHeight);
@@ -3289,7 +3291,7 @@ function renderTrades(): string {
   const st = state;
   const trades = st ? listedTrades(st) : [];
   if (!st || trades.length === 0) {
-    return '<span class="muted">No trades (yet). Indicators produce no trades.</span>';
+    return '<span class="muted">No trades (yet).</span>';
   }
   const d = mintickDecimals(st.start.syminfo.mintick);
   const formatTime = createBarTimeFormatter(st.chart.getTimezone());
@@ -3364,6 +3366,20 @@ function syncTradesTabLabel(st: RunState): void {
   if (tabTradesEl) tabTradesEl.textContent = `Trades (${listedTrades(st).length})`;
 }
 
+/** Show the bottom panel only for a strategy: an indicator has no trades,
+ * stats or equity, so the chart takes the panel's room instead.
+ * @returns Whether the panel is hidden. */
+function syncBottomPanel(): boolean {
+  if (!bottomEl) return true;
+  const hidden = state?.start.scriptType !== 'strategy';
+  if (bottomEl.hidden !== hidden) {
+    bottomEl.hidden = hidden;
+    if (panelSplitterEl) panelSplitterEl.hidden = hidden || bottomEl.classList.contains('collapsed');
+    resizeChartAndPerformance();
+  }
+  return hidden;
+}
+
 function renderTables(): void {
   if (!tabBodyEl || !bottomEl) return;
   if (activeTab !== 'performance' || bottomEl.classList.contains('collapsed')) {
@@ -3374,10 +3390,8 @@ function renderTables(): void {
   tabStatsEl?.classList.toggle('active', activeTab === 'stats');
   tabRobustnessEl?.classList.toggle('active', activeTab === 'robustness');
   if (tabRobustnessEl) tabRobustnessEl.hidden = !state?.robustness;
-  if (tabPerformanceEl) tabPerformanceEl.hidden = state?.start.scriptType !== 'strategy';
-  if (strategyPropertiesEl) strategyPropertiesEl.hidden = state?.start.scriptType !== 'strategy';
   if (state) syncTradesTabLabel(state);
-  if (bottomEl.classList.contains('collapsed')) return;
+  if (syncBottomPanel() || bottomEl.classList.contains('collapsed')) return;
   tabBodyEl.innerHTML =
     activeTab === 'performance'
       ? renderPerformance()
