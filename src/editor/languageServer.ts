@@ -6,6 +6,7 @@
  * Worker script (`pine-ls-worker.mjs`), which loads the server next to it.
  */
 import { LSPClient, languageServerExtensions, type Transport } from '@codemirror/lsp-client';
+import { semanticTokens } from './semanticTokens';
 
 /** What the Pine language server reads from `initialize` */
 export interface PineLsOptions {
@@ -69,8 +70,9 @@ export function workerTransport(worker: Worker): Transport {
 }
 
 /**
- * A client connected to the server, with completion, hover, signature help and
- * diagnostics. An editor joins it with `client.plugin(uri, 'pine')`.
+ * A client connected to the server, with completion, hover, signature help,
+ * diagnostics and the colours of the server's semantic tokens. An editor joins it
+ * with `client.plugin(uri, 'pine')`.
  *
  * @param worker - The server's Worker (`startPineLs`)
  * @param options - What the server reads from `initialize`
@@ -78,7 +80,7 @@ export function workerTransport(worker: Worker): Transport {
  */
 export function pineLsClient(worker: Worker, options: PineLsOptions = {}): LSPClient {
   return new LSPClient({
-    extensions: languageServerExtensions(),
+    extensions: [...languageServerExtensions(), semanticTokens()],
     initializationOptions: options,
   }).connect(workerTransport(worker));
 }

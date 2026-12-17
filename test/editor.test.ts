@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { StringStream } from '@codemirror/language';
-import { pineStreamParser, workerTransport } from '../dist/editor/index.js';
+import { Text } from '@codemirror/state';
+import { decodeSemanticTokens, pineStreamParser, workerTransport } from '../dist/editor/index.js';
 
 /** The tokens of one line, as [text, style] pairs, spaces left out */
 function tokens(line: string): [string, string | null][] {
@@ -82,4 +83,26 @@ test('the transport refuses to send once the Worker has failed', () => {
   const transport = workerTransport(worker as unknown as Worker);
   worker.fail('trap');
   assert.throws(() => transport.send('{"jsonrpc":"2.0","method":"exit"}'), /trap/);
+});
+
+test('semantic tokens become ranges of the document with their classes', () => {
+  const doc = Text.of(['x = ta.ema(close, 9)', 'plot(x, "\u{1f600}", color = color.red)']);
+  const legend = { tokenTypes: ['namespace', 'function', 'variable'], tokenModifiers: ['declaration', 'defaultLibrary'] };
+  const data = [
+    0, 0, 1, 2, 1, // x: variable, declaration
+    0, 4, 2, 0, 2, // ta: namespace, built-in
+    0, 3, 3, 1, 2, // ema
+    1, 0, 4, 1, 2, // plot, on the next line
+    0, 28, 3, 2, 2, // red, after an emoji of two code units
+    0, 4, 9, 2, 0, // runs past the line's end: left out
+    5, 0, 1, 2, 0, // past the document's end: left out
+  ];
+  const ranges = decodeSemanticTokens(data, legend, doc).map((t) => [doc.sliceString(t.from, t.to), t.classes]);
+  assert.deepEqual(ranges, [
+    ['x', 'cm-pine-variable cm-pine-declaration'],
+    ['ta', 'cm-pine-namespace cm-pine-defaultLibrary'],
+    ['ema', 'cm-pine-function cm-pine-defaultLibrary'],
+    ['plot', 'cm-pine-function cm-pine-defaultLibrary'],
+    ['red', 'cm-pine-variable cm-pine-defaultLibrary'],
+  ]);
 });
