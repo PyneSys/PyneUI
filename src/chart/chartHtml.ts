@@ -13,8 +13,12 @@ export interface ChartHtmlOptions {
   cspSource: string;
   /** Scripts in load order; the chart bundle comes last. */
   scripts: ChartScript[];
+  /** Scripts in the head, run before the page is first painted. */
+  headScripts?: ChartScript[];
   /** Allows the inline (`code`) scripts. */
   nonce?: string;
+  /** Allows inline scripts by their hash (`'sha256-…'`), for a page that has no nonce. */
+  scriptHashes?: string[];
   /** A chart inside a dashboard cell. */
   embedded?: boolean;
   /** `vscode` (the default) maps the theme tokens to VS Code's variables. */
@@ -25,15 +29,19 @@ export interface ChartHtmlOptions {
  * VS Code paints a webview's background itself; a plain iframe has to do it
  * here, because the chart draws on transparent canvases. The CSV outputs and
  * the strategy properties need the extension, so a web host has no use for them.
+ * The page takes the host's colour scheme: an iframe whose scheme differs from
+ * its host's is painted over an opaque canvas, white for a light page.
  */
 const WEB_HOST_CSS = `body { background: var(--pc-editor-background); color: var(--pc-foreground); }
+  :root[data-pc-scheme="light"] { color-scheme: light; }
+  :root[data-pc-scheme="dark"] { color-scheme: dark; }
   #tb-csv-plot, #tb-csv-trades, #strategy-properties { display: none !important; }`;
 
 function scriptTag(script: ChartScript, nonce: string | undefined): string {
   if ('src' in script) return `<script src="${script.src}"></script>`;
   // An inline script ends at the first `</script`, wherever it stands
   const code = script.code.replace(/<\/(script)/gi, '<\\/$1');
-  return `<script nonce="${nonce ?? ''}">${code}</script>`;
+  return nonce ? `<script nonce="${nonce}">${code}</script>` : `<script>${code}</script>`;
 }
 
 /** The dashboard cell's "Add script", after the symbol and the timeframe. Where
@@ -111,9 +119,9 @@ export function chartHtml(opts: ChartHtmlOptions): string {
 <head>
 <meta charset="UTF-8">
 <meta http-equiv="Content-Security-Policy"
-      content="default-src 'none'; script-src ${opts.cspSource}${opts.nonce ? ` 'nonce-${opts.nonce}'` : ''}; style-src 'unsafe-inline';">
+      content="default-src 'none'; script-src ${opts.cspSource}${opts.nonce ? ` 'nonce-${opts.nonce}'` : ''}${(opts.scriptHashes ?? []).map((hash) => ` ${hash}`).join('')}; style-src 'unsafe-inline';">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<style>
+${(opts.headScripts ?? []).map((script) => scriptTag(script, opts.nonce) + '\n').join('')}<style>
   ${opts.host === 'web' ? WEB_HOST_CSS : vscodeThemeCss()}
   html, body { height: 100%; margin: 0; padding: 0; }
   body { display: flex; flex-direction: column; font-family: var(--pc-font-family); }

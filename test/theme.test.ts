@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -40,6 +41,17 @@ test('the page template maps the theme for VS Code and paints its own background
   assert.ok(vscodePage.includes(vscodeThemeCss()));
   assert.ok(!webPage.includes('--vscode-'));
   assert.ok(webPage.includes('body { background: var(--pc-editor-background)'));
-  assert.ok(webPage.includes(`script-src 'self';`));
+  assert.ok(webPage.includes(`script-src 'self' 'sha256-`));
   assert.ok(webPage.includes('<script src="chart.js"></script>'));
+});
+
+test('the web page applies the host theme inline before it paints, allowed by its hash', () => {
+  const webPage = fs.readFileSync('dist/chart/chart.html', 'utf8');
+  const head = webPage.slice(0, webPage.indexOf('</head>'));
+  const inline = head.match(/<script>([\s\S]*?)<\/script>/);
+  assert.ok(inline, 'no inline script in the head');
+  const hash = crypto.createHash('sha256').update(inline[1]).digest('base64');
+  assert.ok(head.includes(`'sha256-${hash}'`));
+  assert.ok(head.indexOf('Content-Security-Policy') < head.indexOf('<script>'));
+  assert.ok(webPage.includes(':root[data-pc-scheme="dark"] { color-scheme: dark; }'));
 });

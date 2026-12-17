@@ -1,4 +1,5 @@
 import esbuild from 'esbuild';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 
 /**
@@ -43,9 +44,34 @@ await esbuild.build({
   logLevel: 'warning',
 });
 
-/** The chart page for a web app's iframe: same origin as the app, bundle next to it. */
+/**
+ * The chart page for a web app's iframe: same origin as the app, bundle next to
+ * it. The host's theme is applied inline in the head, before the first paint,
+ * and the page's CSP allows that one script by its hash.
+ */
+const earlyTheme = await esbuild.build({
+  entryPoints: ['src/chart/page/earlyTheme.ts'],
+  write: false,
+  bundle: true,
+  format: 'iife',
+  platform: 'browser',
+  target: 'es2020',
+  minify: true,
+  logLevel: 'warning',
+});
+const earlyThemeCode = earlyTheme.outputFiles[0].text.trim();
+// The template escapes `</script`, which would break the hash
+if (/<\/script/i.test(earlyThemeCode)) throw new Error('The inline theme script contains </script');
+const earlyThemeHash = `'sha256-${crypto.createHash('sha256').update(earlyThemeCode).digest('base64')}'`;
+
 const { chartHtml } = await import('./dist/chart/index.js');
 fs.writeFileSync(
   'dist/chart/chart.html',
-  chartHtml({ cspSource: "'self'", scripts: [{ src: 'chart.js' }], host: 'web' })
+  chartHtml({
+    cspSource: "'self'",
+    headScripts: [{ code: earlyThemeCode }],
+    scriptHashes: [earlyThemeHash],
+    scripts: [{ src: 'chart.js' }],
+    host: 'web',
+  })
 );
