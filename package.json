@@ -41,6 +41,10 @@
       "types": "./dist/editor/index.d.ts",
       "default": "./dist/editor/index.js"
     },
+    "./inputs": {
+      "types": "./dist/inputs/index.d.ts",
+      "default": "./dist/inputs/index.js"
+    },
     "./tooltip": {
       "types": "./dist/dom/tooltip.d.ts",
       "default": "./dist/dom/tooltip.js"

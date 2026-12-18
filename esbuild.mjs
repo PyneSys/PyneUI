@@ -15,6 +15,7 @@ await esbuild.build({
     'chart/internal': 'src/chart/internal.ts',
     'data/index': 'src/data/index.ts',
     'editor/index': 'src/editor/index.ts',
+    'inputs/index': 'src/inputs/index.ts',
     'dom/tooltip': 'src/dom/tooltip.ts',
   },
   outdir: 'dist',

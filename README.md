@@ -38,6 +38,7 @@ them from its own design tokens.
 | `@pynesys/pyne-ui/chart/internal`    | pure helpers of the chart page, for PyneIDE's tests          |
 | `@pynesys/pyne-ui/data`              | timeframes and provider strings                              |
 | `@pynesys/pyne-ui/editor`            | Pine Script for CodeMirror 6 and the Pine language server    |
+| `@pynesys/pyne-ui/inputs`            | a script's inputs and strategy properties form               |
 | `@pynesys/pyne-ui/tooltip`           | hover tooltips for a webview page                            |
 
 A web app loads `chart.html` into an iframe and passes the theme in the URL
@@ -51,6 +52,13 @@ colours come from `--pe-syntax-*` CSS variables (`keyword`, `type`, `function`,
 `property`, `constant`, `string`, `comment`, `meta`, `operator`) that the host
 sets for its light and dark scheme. The CodeMirror packages are peer
 dependencies, so the app and the package share one copy.
+
+The inputs form renders a script's `InputSpec` list, and a strategy's
+properties on a second tab: `mountInputsForm(container, host)` mounts it into a
+page, and the form posts `save` with the values when the user saves. PyneIDE
+fills it from the script's `.toml`; a web app fills it from a compiled module's
+settings table. The form styles itself with the `--pc-*` theme tokens, scoped to
+its own root, so it can sit straight in a host page.
 
 ## Using it
 
