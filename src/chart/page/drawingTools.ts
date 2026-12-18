@@ -166,6 +166,8 @@ function drawingData(overlay: Overlay): DrawingData {
 export interface DrawingToolsHooks {
   /** Called before a tool starts drawing: other chart modes give way to it. */
   beforeDraw(): void;
+  /** The bar opened or closed: the chart beside it changed width. */
+  resized(): void;
   /** A seeded symbol's drawings changed (see `seed`): its full set. */
   save(symbol: string, records: DrawingRecord[]): void;
 }
@@ -544,6 +546,7 @@ export class DrawingTools {
       this.setMenuOpen(false);
     }
     this.bar.hidden = !open;
+    this.hooks.resized();
     this.syncButtons();
   }
 

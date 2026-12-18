@@ -3479,6 +3479,12 @@ const drawingTools = new DrawingTools(
       closeBreakpointsPopup();
       closeCandlePopup();
     },
+    // Resize now, not from the resize observer a frame or two later: until
+    // then the old canvas would show shifted by the bar's width.
+    resized: () => {
+      unfreezeIfResized();
+      state?.chart.resize();
+    },
   },
 );
 
