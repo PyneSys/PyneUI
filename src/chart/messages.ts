@@ -60,6 +60,8 @@ export interface ChartCell {
   addChartBlocked?: string;
   /** The dashboard holds another chart: the cell's grip can move this one. */
   movable: boolean;
+  /** The host can open a chart in a further window of the dashboard. */
+  windows?: boolean;
   /** The user's drawings the dashboard file keeps for the chart. The chart
    * takes them when it first sees `symbol` and owns them from then on, saving
    * every change back with a `drawings` action. */

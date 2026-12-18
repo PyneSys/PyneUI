@@ -28,18 +28,20 @@ them from its own design tokens.
 
 ## What is in it
 
-| Import                               | What                                                         |
-|--------------------------------------|--------------------------------------------------------------|
-| `@pynesys/pyne-ui/host`              | the message channel between a component and its embedder    |
-| `@pynesys/pyne-ui/theme`             | the theme tokens, the VS Code map, a web host's theme        |
-| `@pynesys/pyne-ui/chart`             | the chart's messages, run records and page template (no DOM) |
-| `@pynesys/pyne-ui/chart/chart.js`    | the chart page bundle                                        |
-| `@pynesys/pyne-ui/chart/chart.html`  | the chart page for a web app's iframe, next to `chart.js`    |
-| `@pynesys/pyne-ui/chart/internal`    | pure helpers of the chart page, for PyneIDE's tests          |
-| `@pynesys/pyne-ui/data`              | timeframes and provider strings                              |
-| `@pynesys/pyne-ui/editor`            | Pine Script for CodeMirror 6 and the Pine language server    |
-| `@pynesys/pyne-ui/inputs`            | a script's inputs and strategy properties form               |
-| `@pynesys/pyne-ui/tooltip`           | hover tooltips for a webview page                            |
+| Import                                   | What                                                         |
+|------------------------------------------|--------------------------------------------------------------|
+| `@pynesys/pyne-ui/host`                  | the message channel between a component and its embedder     |
+| `@pynesys/pyne-ui/theme`                 | the theme tokens, the VS Code map, a web host's theme        |
+| `@pynesys/pyne-ui/chart`                 | the chart's messages, run records and page template (no DOM) |
+| `@pynesys/pyne-ui/chart/chart.js`        | the chart page bundle                                        |
+| `@pynesys/pyne-ui/chart/chart.html`      | the chart page for a web app's iframe, next to `chart.js`    |
+| `@pynesys/pyne-ui/chart/chart-cell.html` | the chart page in a web dashboard's cell                     |
+| `@pynesys/pyne-ui/chart/internal`        | pure helpers of the chart page, for PyneIDE's tests          |
+| `@pynesys/pyne-ui/data`                  | timeframes and provider strings                              |
+| `@pynesys/pyne-ui/editor`                | Pine Script for CodeMirror 6 and the Pine language server    |
+| `@pynesys/pyne-ui/inputs`                | a script's inputs and strategy properties form               |
+| `@pynesys/pyne-ui/dashboard`             | the live dashboard: layout, page, chart event stream         |
+| `@pynesys/pyne-ui/tooltip`               | hover tooltips for a webview page                            |
 
 A web app loads `chart.html` into an iframe and passes the theme in the URL
 fragment: `chart.html#{"scheme":"dark","vars":{"editor-background":"#171E1B"}}`.
@@ -59,6 +61,14 @@ page, and the form posts `save` with the values when the user saves. PyneIDE
 fills it from the script's `.toml`; a web app fills it from a compiled module's
 settings table. The form styles itself with the `--pc-*` theme tokens, scoped to
 its own root, so it can sit straight in a host page.
+
+The dashboard module holds what a live dashboard is made of in both products:
+the layout model (charts in nested splits) and its limits, the dashboard page
+(`mountDashboard(container, host, { connectCell })`, the host loading each
+cell's chart page), and a chart's event stream. A host turns its runner's
+output into `ChartEvent`s; `ChartComposer` merges the candles and several
+scripts into one chart, and `ChartStream` turns the events into chart page
+messages and replays them to a page that reloads.
 
 ## Using it
 

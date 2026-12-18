@@ -961,6 +961,7 @@ ${(opts.headScripts ?? []).map((script) => scriptTag(script, opts.nonce) + '\n')
   }
   #split-popup button:hover:not(:disabled) { background: var(--pc-list-hoverBackground, #333); }
   #split-popup button:disabled { opacity: 0.4; cursor: default; }
+  #split-popup button[hidden] { display: none; }
   #split-popup svg {
     width: 16px; height: 16px; fill: none; stroke: currentColor;
     stroke-width: 1.2; stroke-linecap: round; stroke-linejoin: round;

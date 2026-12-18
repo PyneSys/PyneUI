@@ -73,6 +73,7 @@ function ensureSplitPopup(): HTMLDivElement {
     item.innerHTML = '<svg viewBox="0 0 20 20" aria-hidden="true">' +
       `<rect x="2.5" y="3.5" width="15" height="13" rx="1.5"></rect><path d="${choice.icon}"></path></svg>`;
     item.append(choice.label);
+    item.dataset.kind = choice.action.kind;
     item.addEventListener('click', (event) => {
       event.stopPropagation();
       closeSplitPopup();
@@ -105,6 +106,7 @@ export function positionSplitPopup(): void {
 function openSplitPopup(focusFirst: boolean): void {
   const popup = ensureSplitPopup();
   for (const item of Array.from(popup.querySelectorAll('button'))) {
+    item.hidden = item.dataset.kind === 'addChartWindow' && !cell?.windows;
     item.disabled = cell?.addChartBlocked !== undefined;
     item.title = cell?.addChartBlocked ?? '';
   }

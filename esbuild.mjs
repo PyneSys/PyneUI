@@ -16,6 +16,7 @@ await esbuild.build({
     'data/index': 'src/data/index.ts',
     'editor/index': 'src/editor/index.ts',
     'inputs/index': 'src/inputs/index.ts',
+    'dashboard/index': 'src/dashboard/index.ts',
     'dom/tooltip': 'src/dom/tooltip.ts',
   },
   outdir: 'dist',
@@ -66,13 +67,13 @@ if (/<\/script/i.test(earlyThemeCode)) throw new Error('The inline theme script 
 const earlyThemeHash = `'sha256-${crypto.createHash('sha256').update(earlyThemeCode).digest('base64')}'`;
 
 const { chartHtml } = await import('./dist/chart/index.js');
-fs.writeFileSync(
-  'dist/chart/chart.html',
-  chartHtml({
-    cspSource: "'self'",
-    headScripts: [{ code: earlyThemeCode }],
-    scriptHashes: [earlyThemeHash],
-    scripts: [{ src: 'chart.js' }],
-    host: 'web',
-  })
-);
+const webPage = {
+  cspSource: "'self'",
+  headScripts: [{ code: earlyThemeCode }],
+  scriptHashes: [earlyThemeHash],
+  scripts: [{ src: 'chart.js' }],
+  host: 'web',
+};
+fs.writeFileSync('dist/chart/chart.html', chartHtml(webPage));
+// A web dashboard's cell: the same page with the cell's controls
+fs.writeFileSync('dist/chart/chart-cell.html', chartHtml({ ...webPage, embedded: true }));
