@@ -35,6 +35,28 @@ const CSS = `
 .pyne-dashboard .pd-overlay-message {
   max-width: 520px; white-space: pre-wrap; color: var(--pc-errorForeground, #f14c4c);
 }
+/* A downloading history: over the empty chart, which stays visible */
+.pyne-dashboard .pd-overlay.loading { background: transparent; pointer-events: none; }
+.pyne-dashboard .pd-loading {
+  display: grid; gap: 8px; width: min(280px, calc(100% - 48px)); font-size: 13px;
+  color: var(--pc-foreground, #ccc);
+}
+.pyne-dashboard .pd-loading-detail { font-size: 12px; color: var(--pc-descriptionForeground, #999); }
+.pyne-dashboard .pd-progress {
+  height: 5px; overflow: hidden; border-radius: 4px;
+  background: color-mix(in srgb, var(--pc-foreground, #ccc) 14%, transparent);
+}
+.pyne-dashboard .pd-progress-fill {
+  height: 100%; border-radius: inherit; transition: width 100ms linear;
+  background-color: var(--pc-progressBar-background, #0e70c0);
+  background-image: linear-gradient(45deg, rgba(255, 255, 255, 0.15) 25%, transparent 25%,
+    transparent 50%, rgba(255, 255, 255, 0.15) 50%, rgba(255, 255, 255, 0.15) 75%, transparent 75%);
+  background-size: 20px 20px; animation: pd-stripes 1s linear infinite;
+}
+@keyframes pd-stripes { from { background-position: 20px 0; } to { background-position: 0 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .pyne-dashboard .pd-progress-fill { transition: none; animation: none; }
+}
 .pyne-dashboard .pd-splitter { position: absolute; z-index: 2; }
 .pyne-dashboard .pd-splitter.horizontal { cursor: col-resize; }
 .pyne-dashboard .pd-splitter.vertical { cursor: row-resize; }

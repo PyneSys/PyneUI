@@ -374,14 +374,51 @@ export function mountDashboard(
   }
 
   /** A stopped chart covers its chart (below the toolbar, which can still
-   * change the symbol or remove the chart) with the reason and a Retry. */
+   * change the symbol or remove the chart) with the reason and a Retry; a
+   * chart whose history downloads shows how far it got over the empty chart. */
   function renderOverlay(key: string, cell: Cell, chart: DashboardViewChart): void {
+    if (chart.state === 'loading' && chart.progress !== undefined) {
+      renderProgress(cell, chart.progress, chart.message ?? 'Loading', chart.detail);
+      return;
+    }
     cell.overlay.replaceChildren();
+    cell.overlay.classList.remove('loading');
+    cell.overlay.removeAttribute('role');
     cell.overlay.hidden = chart.state !== 'error';
     if (chart.state !== 'error') return;
     const retry = el(doc, 'button', 'pd-primary', 'Retry');
     retry.addEventListener('click', () => host.post({ type: 'restartChart', key }));
     cell.overlay.append(el(doc, 'div', 'pd-overlay-message', chart.message ?? 'The chart stopped.'), retry);
+  }
+
+  /** The download's progress, updated in place so the bar moves smoothly. */
+  function renderProgress(cell: Cell, progress: number, label: string, detail: string | undefined): void {
+    const { overlay } = cell;
+    let box = overlay.querySelector<HTMLDivElement>('.pd-loading');
+    if (!box) {
+      overlay.replaceChildren();
+      box = el(doc, 'div', 'pd-loading');
+      const bar = el(doc, 'div', 'pd-progress');
+      bar.setAttribute('role', 'progressbar');
+      bar.setAttribute('aria-valuemin', '0');
+      bar.setAttribute('aria-valuemax', '100');
+      bar.append(el(doc, 'div', 'pd-progress-fill'));
+      box.append(el(doc, 'div', 'pd-loading-label'), bar, el(doc, 'div', 'pd-loading-detail'));
+      overlay.append(box);
+      overlay.classList.add('loading');
+      overlay.setAttribute('role', 'status');
+    }
+    const percent = Math.round(Math.min(Math.max(progress, 0), 1) * 100);
+    const part = (name: string) => box.querySelector<HTMLDivElement>(`.${name}`)!;
+    part('pd-loading-label').textContent = label;
+    const bar = part('pd-progress');
+    bar.setAttribute('aria-valuenow', String(percent));
+    bar.setAttribute('aria-label', label);
+    part('pd-progress-fill').style.width = `${percent}%`;
+    const detailEl = part('pd-loading-detail');
+    detailEl.textContent = detail ?? '';
+    detailEl.hidden = !detail;
+    overlay.hidden = false;
   }
 
   function postToFrame(key: string, message: ChartInMessage): void {

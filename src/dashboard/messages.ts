@@ -17,6 +17,13 @@ export interface DashboardViewChart {
   state: DashboardChartState;
   /** An error, or the history download's progress. */
   message?: string;
+  /**
+   * How much of the chart's history has downloaded, 0 to 1, while it does:
+   * the chart is covered with `message`, a progress bar and `detail`.
+   */
+  progress?: number;
+  /** A line under the progress bar, such as where the history comes from. */
+  detail?: string;
 }
 
 export interface DashboardView {
