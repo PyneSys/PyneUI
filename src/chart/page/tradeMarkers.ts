@@ -2,10 +2,12 @@
  * Strategy trade markers, painted straight onto the chart canvas.
  *
  * Each fill gets a triangle at its ACTUAL price — entry and exit alike — so the
- * chart never misplaces where the trade happened. The side/size label and its
- * arrow are separate glyphs anchored to the bar's low/high, because a label
- * drawn at the fill price would sit inside the candle body; those are the ones
- * that stack when several trades land on one bar.
+ * chart never misplaces where the trade happened. Each fill also gets a label
+ * (order name and signed size) with its arrow, anchored to the bar's low/high,
+ * because a label drawn at the fill price would sit inside the candle body;
+ * those are the ones that stack when several fills land on one bar. A buy's
+ * label sits below the bar, a sell's above it, so an exit is labelled on the
+ * side opposite its entry.
  *
  * Follows the F9A pattern used by drawings.ts — a figure-less indicator's draw
  * callback, NOT the KLineChart overlay API. The overlay path cannot scale here:
@@ -21,11 +23,11 @@
 import type { TradeRecord } from '../records';
 import { MARKER_STACK_GAP, type MarkerDrawEnv } from './plotStyles';
 
-/** Half-width of the widest entry label, in pixels — how far off-screen a
+/** Half-width of the widest label, in pixels — how far off-screen a
  * marker can still be while painting visible pixels. */
 const MARKER_HALF_WIDTH_PX = 40;
 
-/** Entry glyph geometry, in pixels outward from the anchor. */
+/** Label glyph geometry, in pixels outward from the anchor. */
 const ARROW_TIP = 16;
 const ARROW_TAIL = 34;
 const TITLE_OFFSET = 44;
@@ -43,7 +45,8 @@ export interface TradeMarkerItem {
   kind: 'price' | 'label';
   /** The fill price for 'price', the bar low/high for 'label'. */
   value: number;
-  /** 'up' is a long: the label sits below the bar, pointing up. */
+  /** 'up' is a buy (a long entry or a short exit): the label sits below the
+   * bar, pointing up. */
   direction: 'up' | 'down';
   /**
    * Which of the two trade colors this glyph wears. Deliberately the ROLE, not
@@ -87,6 +90,12 @@ function entryTitle(long: boolean, entryId: string | null): string {
   const id = entryId?.trim();
   if (!id || id.toLowerCase() === side.toLowerCase()) return side;
   return `${side} ${id}`;
+}
+
+/** The exit order's name: its comment when the script gave one, else its ID. */
+function exitTitle(trade: TradeRecord): string {
+  const name = trade.exitComment?.trim() || trade.exitId?.trim() || trade.exitSignal?.trim();
+  return name || 'Close';
 }
 
 function signedSize(size: number | null): string | undefined {
@@ -165,13 +174,26 @@ export function buildTradeMarkerIndex(
     // An open trade has no exit price — entry markers only.
     if (trade.exitPrice == null || !Number.isFinite(trade.exitPrice)) continue;
     const exitIndex = barIndexFor(tsToIndex, trade.exitTime, trade.exitBar, barBase);
-    if (exitIndex === undefined || !bars[exitIndex]) continue;
+    const exitBar = exitIndex === undefined ? undefined : bars[exitIndex];
+    if (exitIndex === undefined || !exitBar) continue;
     push(index, exitIndex, {
       kind: 'price',
       value: trade.exitPrice,
       direction: long ? 'up' : 'down',
       tone: long ? 'short' : 'long',
     });
+    // The exit trades the opposite way, so its label hangs off the other side.
+    const exitAnchor = long ? exitBar.high : exitBar.low;
+    if (Number.isFinite(exitAnchor)) {
+      push(index, exitIndex, {
+        kind: 'label',
+        value: exitAnchor,
+        direction: long ? 'down' : 'up',
+        tone: long ? 'short' : 'long',
+        title: exitTitle(trade),
+        detail: signedSize(trade.size == null ? null : -trade.size),
+      });
+    }
   }
   return index;
 }
