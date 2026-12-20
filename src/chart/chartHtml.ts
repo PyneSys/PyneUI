@@ -9,7 +9,8 @@ import { vscodeThemeCss } from '../theme';
 export type ChartScript = { src: string } | { code: string };
 
 export interface ChartHtmlOptions {
-  /** The webview's resource origin, allowed as a script source. */
+  /** The webview's resource origin, allowed as a script source and as the source
+   * maps' origin (DevTools fetches a bundle's map under the page's CSP). */
   cspSource: string;
   /** Scripts in load order; the chart bundle comes last. */
   scripts: ChartScript[];
@@ -119,7 +120,7 @@ export function chartHtml(opts: ChartHtmlOptions): string {
 <head>
 <meta charset="UTF-8">
 <meta http-equiv="Content-Security-Policy"
-      content="default-src 'none'; script-src ${opts.cspSource}${opts.nonce ? ` 'nonce-${opts.nonce}'` : ''}${(opts.scriptHashes ?? []).map((hash) => ` ${hash}`).join('')}; style-src 'unsafe-inline';">
+      content="default-src 'none'; script-src ${opts.cspSource}${opts.nonce ? ` 'nonce-${opts.nonce}'` : ''}${(opts.scriptHashes ?? []).map((hash) => ` ${hash}`).join('')}; connect-src ${opts.cspSource}; style-src 'unsafe-inline';">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 ${(opts.headScripts ?? []).map((script) => scriptTag(script, opts.nonce) + '\n').join('')}<style>
   ${opts.host === 'web' ? WEB_HOST_CSS : vscodeThemeCss()}

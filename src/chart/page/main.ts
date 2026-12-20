@@ -1025,7 +1025,9 @@ function freezeChart(): void {
   // and the per-pane overlay canvas is transparent above its main canvas.
   container.querySelectorAll('canvas').forEach((canvas) => {
     const r = canvas.getBoundingClientRect();
-    if (r.width < 1 || r.height < 1) return;
+    // A canvas can have a laid-out box before KLineChart sizes its bitmap, and
+    // drawImage throws on a 0-pixel bitmap
+    if (r.width < 1 || r.height < 1 || canvas.width === 0 || canvas.height === 0) return;
     ctx.drawImage(canvas, r.left - rect.left, r.top - rect.top, r.width, r.height);
   });
   // Under #pyne-tables (z-index 4): HTML cannot be rasterized into the
