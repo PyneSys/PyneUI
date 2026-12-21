@@ -62,7 +62,7 @@ settings table. The form styles itself with the `--pc-*` theme tokens, scoped to
 its own root, so it can sit straight in a host page.
 
 The dashboard module holds what a live dashboard is made of in both products:
-the layout model (charts in nested splits) and its limits, the dashboard page
+the layout model (charts in nested splits), the dashboard page
 (`mountDashboard(container, host, { connectCell })`, the host loading each
 cell's chart page), and a chart's event stream. A host turns its runner's
 output into `ChartEvent`s; `ChartComposer` merges the candles and several

@@ -99,8 +99,7 @@ export type ChartInMessage =
    * bar updates and reloads its data only when it drops its oldest bars. */
   | { type: 'live' }
   /** A live chart dropped its oldest bars: `base` is the bar index of its first
-   * bar now. Drop the bars before it (sent after the bars that pushed it over
-   * the limit, and on a replay before the bars). */
+   * bar now. Drop the bars before it (on a replay it comes before the bars). */
   | { type: 'barBase'; base: number }
   /** The forming bar's latest update; the next tick or the bar's close
    * replaces it. */

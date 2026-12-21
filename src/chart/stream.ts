@@ -4,7 +4,7 @@
  * becomes. A chart tab and a dashboard cell both keep one, so a page that
  * (re)loads gets the whole chart replayed.
  */
-import { foldColorRows, liveTrimCount } from './liveWindow';
+import { foldColorRows } from './colorRows';
 import { upsertLastBar } from './barRows';
 import type { ChartInMessage } from './messages';
 import type {
@@ -38,7 +38,7 @@ export interface ChartSnapshot {
   robustness: RobustnessReport | undefined;
   /** A live chart's history is complete (the `live` event). */
   live: boolean;
-  /** Bar index of `bars[0]`: a live chart drops its oldest bars (see liveWindow). */
+  /** Bar index of `bars[0]`: the host may drop a live chart's oldest bars. */
   barBase: number;
   /** The forming bar's latest update; dropped by the bar's close. */
   tick: TickEvent | undefined;
@@ -93,10 +93,7 @@ export class ChartStream {
             this.snap.tick = undefined;
           }
         }
-        const out: ChartInMessage[] = [{ type: 'bars', rows: event.d }];
-        const base = this.trimLive();
-        if (base !== undefined) out.push({ type: 'barBase', base });
-        return out;
+        return [{ type: 'bars', rows: event.d }];
       }
       case 'live':
         if (this.snap) this.snap.live = true;
@@ -146,17 +143,20 @@ export class ChartStream {
     }
   }
 
-  /** Drop a live chart's oldest bars past its bar limit; the bar index its
-   * first bar has now, or undefined when nothing was dropped. */
-  private trimLive(): number | undefined {
+  /**
+   * Drop the chart's oldest bars, for a host that keeps a live chart from
+   * growing without end. When and how many is the host's to decide.
+   * @param count How many bars to drop; the newest bar always stays.
+   * @returns The chart page messages it becomes.
+   */
+  dropOldest(count: number): ChartInMessage[] {
     const s = this.snap;
-    if (!s?.start.live) return undefined;
-    const drop = liveTrimCount(s.bars.length);
-    if (drop === 0) return undefined;
+    const drop = s ? Math.min(count, s.bars.length - 1) : 0;
+    if (!s || drop <= 0) return [];
     s.bars.splice(0, drop);
     s.barBase += drop;
     s.colors = foldColorRows(s.colors, s.bars[0][0]);
-    return s.barBase;
+    return [{ type: 'barBase', base: s.barBase }];
   }
 
   /** The messages that rebuild a webview from the snapshot (reset → meta →

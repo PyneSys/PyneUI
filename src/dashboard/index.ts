@@ -1,5 +1,5 @@
 /**
- * The live dashboard: its layout model and limits, the dashboard page, and the
+ * The live dashboard: its layout model, the dashboard page, and the
  * composer that merges a chart's candles and several scripts into one chart's
  * event stream (see `ChartEvent` and `ChartStream` in the chart module).
  */

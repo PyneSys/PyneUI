@@ -2843,9 +2843,9 @@ function addBar(st: RunState, bar: PyneBar): void {
 }
 
 /**
- * Drop the bars before bar index `base` (the host's snapshot dropped them past
- * the live chart's bar limit, see liveWindow): every index into the bars moves
- * down, and the chart reloads its data with the view kept where it was.
+ * Drop the bars before bar index `base` (the host dropped them from its
+ * snapshot): every index into the bars moves down, and the chart reloads its
+ * data with the view kept where it was.
  */
 function rebaseBars(st: RunState, base: number): void {
   const drop = Math.min(base - st.barBase, st.bars.length);

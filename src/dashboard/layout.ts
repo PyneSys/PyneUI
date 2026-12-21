@@ -2,17 +2,9 @@
  * A dashboard's layout: its charts in nested horizontal / vertical splits. A
  * leaf is a chart key; a split lays its children side by side (`horizontal`) or
  * one under the other (`vertical`), `sizes` being their shares of the split
- * (they sum to 1). Every edit returns a new layout. Also the limits of one
- * dashboard and its charts, shared by every host so a dashboard moves between
- * them as it is.
+ * (they sum to 1). Every edit returns a new layout.
  */
 
-/** Charts one dashboard may hold. */
-export const MAX_CHARTS = 6;
-/** Indicator instances one chart may run (one script added twice counts twice). */
-export const MAX_INDICATORS = 4;
-/** Strategy instances one chart may run: two would mix their trade markers. */
-export const MAX_STRATEGIES = 1;
 /** The smallest share a layout cell may be dragged down to. */
 export const MIN_SIZE = 0.1;
 
@@ -186,16 +178,4 @@ export function uniqueKey(base: string, taken: Iterable<string>): string {
     const candidate = `${safe}-${n}`;
     if (!used.has(candidate)) return candidate;
   }
-}
-
-/** Why another script of this kind cannot join the chart, or undefined when it can. */
-export function scriptLimitReason(kinds: ScriptKind[], adding: ScriptKind): string | undefined {
-  const count = kinds.filter((k) => k === adding).length;
-  if (adding === 'strategy' && count >= MAX_STRATEGIES) {
-    return `A chart runs at most ${MAX_STRATEGIES} strategy.`;
-  }
-  if (adding === 'indicator' && count >= MAX_INDICATORS) {
-    return `A chart runs at most ${MAX_INDICATORS} indicators.`;
-  }
-  return undefined;
 }

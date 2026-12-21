@@ -6,11 +6,11 @@
 export * from './barRows';
 export * from './candleStyle';
 export * from './chartHtml';
+export * from './colorRows';
 export * from './colorScheme';
 export * from './drawingRecord';
 export * from './events';
 export * from './labelLinks';
-export * from './liveWindow';
 export * from './messages';
 export * from './priceScale';
 export { ChartStream, emptySnapshot, type ChartSnapshot } from './stream';

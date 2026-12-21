@@ -36,9 +36,6 @@ import type {
 } from '../chart/records';
 import type { ChartEvent } from '../chart/events';
 
-/** Slot ids stay below this in a drawing id (`id * DRAWING_ID_STRIDE + slot`). */
-const DRAWING_ID_STRIDE = 8;
-
 /** How long a tick waits for the other runners' ticks of the same moment. */
 export const TICK_COALESCE_MS = 50;
 
@@ -109,9 +106,6 @@ export class ChartComposer {
   private readonly held: BarRow[] = [];
 
   constructor(slots: ComposerSlot[], callbacks: ComposerCallbacks) {
-    if (slots.length >= DRAWING_ID_STRIDE) {
-      throw new Error(`a dashboard chart runs at most ${DRAWING_ID_STRIDE - 1} scripts`);
-    }
     this.slots = slots.map((slot, index) => ({
       id: slot.id, index, backlog: [], live: false, done: false, keys: [], keyMap: [],
       offset: 0, rows: new Map(), rowTime: -1, pendingColors: [], pendingDrawings: [],
@@ -332,8 +326,9 @@ export class ChartComposer {
     return out;
   }
 
+  /** An id no other slot's drawing has. */
   private drawingId(slot: SlotState, id: number): number {
-    return id * DRAWING_ID_STRIDE + slot.index;
+    return id * this.slots.length + slot.index;
   }
 
   private drawing(slot: SlotState, rec: DrawingEventRecord): DrawingEventRecord {

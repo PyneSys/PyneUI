@@ -93,13 +93,6 @@ test('a split is resized by its path, keeping every cell visible', () => {
   assert.deepEqual(plain(m.resizeSplit(layout, [], [1])), plain(layout));
 });
 
-test('a chart runs at most four indicators and one strategy', () => {
-  assert.equal(m.scriptLimitReason(['indicator', 'indicator', 'indicator'], 'indicator'), undefined);
-  assert.match(m.scriptLimitReason(['indicator', 'indicator', 'indicator', 'indicator'], 'indicator'), /4 indicators/);
-  assert.equal(m.scriptLimitReason(['indicator'], 'strategy'), undefined);
-  assert.match(m.scriptLimitReason(['strategy'], 'strategy'), /1 strategy/);
-});
-
 const MIN = 60_000;
 const SLOT_WAIT = m.SLOT_WAIT_MS;
 const TICK = m.TICK_COALESCE_MS;
@@ -261,7 +254,7 @@ test('ticks of later bars wait while a closed bar is held', () => {
   assert.deepEqual(out[1], { e: 'tick', ran: false, d: row(2 * MIN, 3, [null]) });
 });
 
-test('colors and drawings wait for their bar; drawing ids are unique per slot', () => {
+test('colors and drawings wait for their bar', () => {
   const { c, out } = liveComposer();
   c.slot('a', { e: 'colors', d: [[MIN, { x: '#ff0000ff' }]] });
   c.slot('a', { e: 'drawings', d: [{ i: 1, op: 'create', obj: 'label', id: 3, s: { id: 3, x: 1, y: 2 } }] });
@@ -271,7 +264,7 @@ test('colors and drawings wait for their bar; drawing ids are unique per slot', 
   c.slot('a', { e: 'bars', d: [row(MIN, 2, [6])] });
   assert.deepEqual(out.map((ev) => ev.e), ['bars', 'colors', 'drawings']);
   assert.deepEqual(out[1].d, [[MIN, { 'a: x': '#ff0000ff' }]]);
-  assert.deepEqual(out[2].d, [{ i: 1, op: 'create', obj: 'label', id: 24, s: { id: 24, x: 1, y: 2 } }]);
+  assert.deepEqual(out[2].d, [{ i: 1, op: 'create', obj: 'label', id: 3, s: { id: 3, x: 1, y: 2 } }]);
 });
 
 test('a slot whose history started a bar later is moved onto the base bar indexes', () => {
@@ -322,7 +315,7 @@ test('the ticks of a still forming last history bar go out until its live close'
   fire(TICK);
   assert.deepEqual(out.pop(), {
     e: 'tick', ran: true, d: row(0, 1.5, [7]), colors: {},
-    drawings: [{ i: 0, op: 'update', obj: 'table', id: 8, s: { id: 8, cells: [] } }],
+    drawings: [{ i: 0, op: 'update', obj: 'table', id: 1, s: { id: 1, cells: [] } }],
   });
   // Its live close ends them: a slot's late tick of the same bar is dropped
   c.base({ e: 'bars', d: [row(0, 1.6)] });
@@ -372,6 +365,23 @@ test('a host passes on only the chart events of its runner', () => {
   assert.equal(isChartEvent({ e: 'download', step: 'symbolInfo' }), false);
 });
 
+test('a chart takes any number of scripts, and no two of them share a drawing id', () => {
+  const ids = Array.from({ length: 10 }, (_slot, i) => `s${i}`);
+  const { c, out } = composer(ids);
+  c.base(START());
+  c.base({ e: 'bars', d: [row(0, 1)] });
+  c.base({ e: 'live' });
+  for (const id of ids) {
+    c.slot(id, START());
+    c.slot(id, { e: 'bars', d: [row(0, 1)] });
+    c.slot(id, { e: 'drawings', d: [0, 1, 2].map((n) => ({ i: 0, op: 'create', obj: 'label', id: n, s: { id: n, x: 0, y: 1 } })) });
+    c.slot(id, { e: 'live' });
+  }
+  const drawn = out.filter((e) => e.e === 'drawings').flatMap((e) => e.d.map((rec: { id: number }) => rec.id));
+  assert.equal(drawn.length, 30);
+  assert.equal(new Set(drawn).size, 30);
+});
+
 test('the stream turns events into page messages and replays the chart to a new page', () => {
   // Plain literals, as a host's runner sends them
   const stream: { apply(event: unknown): unknown[]; replay(): unknown[] } = new ChartStream() as never;
@@ -384,4 +394,20 @@ test('the stream turns events into page messages and replays the chart to a new 
   assert.deepEqual(plain(stream.replay()).map((msg: { type: string }) => msg.type), ['reset', 'plotKeys', 'bars', 'live']);
   assert.deepEqual(plain(stream.replay())[2].rows.map((r: number[]) => r[4]), [1, 3]);
   assert.deepEqual(plain(stream.apply({ e: 'hello' })), []);
+});
+
+test('the stream keeps every bar until the host drops the oldest ones', () => {
+  const stream: { apply(event: unknown): unknown[]; dropOldest(count: number): unknown[]; replay(): unknown[] } =
+    new ChartStream() as never;
+  stream.apply({ ...START(), live: { provider: 'p' } });
+  const count = 30_000;
+  const rows = Array.from({ length: count }, (_bar, i) => row(i * MIN, i));
+  assert.deepEqual(plain(stream.apply({ e: 'bars', d: rows })).map((msg: { type: string }) => msg.type), ['bars']);
+  assert.equal(plain(stream.replay()).find((msg: { type: string }) => msg.type === 'bars').rows.length, count);
+  assert.deepEqual(plain(stream.dropOldest(0)), []);
+  assert.deepEqual(plain(stream.dropOldest(10)), [{ type: 'barBase', base: 10 }]);
+  assert.deepEqual(plain(stream.dropOldest(5)), [{ type: 'barBase', base: 15 }]);
+  assert.equal(plain(stream.replay()).find((msg: { type: string }) => msg.type === 'bars').rows[0][0], 15 * MIN);
+  // The newest bar stays
+  assert.deepEqual(plain(stream.dropOldest(count)), [{ type: 'barBase', base: count - 1 }]);
 });
