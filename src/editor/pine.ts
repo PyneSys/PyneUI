@@ -3,7 +3,7 @@
  *
  * The tokenizer knows the language's words and shapes, not its builtins: a call is
  * coloured as a call and a namespace (`ta.`, `strategy.`) as a namespace, whatever
- * its name. The language server adds the meaning (diagnostics, completion, hover).
+ * its name. The meaning (diagnostics, completion, hover) is for the host to add.
  */
 import {
   HighlightStyle, LanguageSupport, StreamLanguage, syntaxHighlighting, type StreamParser,
