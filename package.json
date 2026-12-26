@@ -1,6 +1,6 @@
 {
   "name": "@pynesys/pyne-ui",
-  "version": "0.10.0",
+  "version": "0.10.1",
   "description": "Shared UI components of PyneIDE and the PyneSys web app: chart, live dashboard, inputs, editor.",
   "license": "GPL-3.0-only",
   "author": "PYNESYS LLC",
