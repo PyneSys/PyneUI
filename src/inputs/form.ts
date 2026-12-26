@@ -5,8 +5,9 @@
  * A strategy gets a second, TradingView-style Properties tab, where every field
  * shows whether it overrides the script's own declaration.
  *
- * The form posts the edited values to its host on Save; what the host does with
- * them (write the `.toml`, run the script again) is the host's business.
+ * The form posts the edited values to its host on Save, or after every edit when
+ * the host offers that and the user keeps it on; what the host does with them
+ * (write the `.toml`, run the script again) is the host's business.
  */
 import type { Host } from '../host';
 import {
@@ -37,12 +38,28 @@ export interface InputsFormOptions {
   saveLabel?: string;
   /** What the Save button shows for a moment after the host confirmed */
   savedLabel?: string;
+  /** Adds a checkbox that makes the form save every edit by itself, without the Save button */
+  autoSave?: AutoSaveOptions;
+}
+
+export interface AutoSaveOptions {
+  /** The checkbox's label */
+  label: string;
+  /** Whether it is on when the form opens */
+  enabled: boolean;
+  /** Called when the user switches it */
+  onToggle?(enabled: boolean): void;
 }
 
 export interface InputsForm {
+  /** Saves an edit that still waits for a pause in typing, before the host closes the form. */
+  flush(): void;
   /** Removes the form and its listeners. */
   destroy(): void;
 }
+
+/** What a save posts */
+type SavedValues = Pick<Extract<InputsOutMessage, { type: 'save' }>, 'values' | 'properties'>;
 
 interface PropertyOption {
   value: string;
@@ -212,6 +229,9 @@ const TIP_TOKENS = [
   '--pc-widget-shadow',
 ];
 
+/** How long an automatic save waits for the next keystroke or step of a value being edited */
+const AUTO_SAVE_MS = 500;
+
 /** Tells the field ids of several forms on one page apart. */
 let formCount = 0;
 
@@ -261,7 +281,28 @@ export function mountInputsForm(
   savedText.setAttribute('aria-hidden', 'true');
   saveBtn.append(saveText, savedText);
   actions.append(resetBtn, saveBtn);
-  header.append(titleEl, actions);
+  header.append(titleEl);
+  const auto = options.autoSave;
+  let autoOn = auto?.enabled ?? false;
+  const autoEl = el(doc, 'label', 'pi-auto');
+  autoEl.hidden = true;
+  if (auto) {
+    const autoBox = el(doc, 'input');
+    autoBox.type = 'checkbox';
+    autoBox.checked = autoOn;
+    autoBox.addEventListener('change', () => {
+      autoOn = autoBox.checked;
+      clearTimeout(autoTimer);
+      autoTimer = undefined;
+      showActions();
+      auto.onToggle?.(autoOn);
+      if (autoOn) autoSave();
+    });
+    autoEl.append(autoBox, el(doc, 'span', undefined, auto.label));
+    header.classList.add('pi-wrap');
+    header.append(autoEl);
+  }
+  header.append(actions);
   const tabsEl = el(doc, 'div', 'pi-tabs');
   tabsEl.setAttribute('role', 'tablist');
   tabsEl.hidden = true;
@@ -296,6 +337,11 @@ export function mountInputsForm(
   const propValues = new Map<string, InputValue>();
   let activeTab: InputsTab = 'inputs';
   let flashTimer: ReturnType<typeof setTimeout> | undefined;
+  let autoTimer: ReturnType<typeof setTimeout> | undefined;
+  // What the fields were drawn from, the values the host sent last, and the ones drawn or saved last
+  let drawnFields = '';
+  let hostValues = '';
+  let settledValues = '';
 
   const stopListening = host.onMessage((msg) => {
     if (msg.type === 'data') {
@@ -303,33 +349,87 @@ export function mountInputsForm(
     } else if (msg.type === 'showTab') {
       showTab(msg.tab);
     } else if (msg.type === 'saved') {
-      statusEl.hidden = true;
+      showStatus(msg.note ?? '', true);
       flashSave();
     } else if (msg.type === 'error') {
-      statusEl.textContent = msg.message;
-      statusEl.hidden = false;
+      showStatus(msg.message);
     }
   });
 
   saveBtn.addEventListener('click', () => {
     statusEl.hidden = true;
-    // A read-only input keeps its default, which a run would refuse as an override
-    const readOnly = new Set(specs.filter(isReadOnly).map((s) => s.name));
-    const out: Record<string, InputValue> = {};
-    for (const [k, v] of values) if (!readOnly.has(k)) out[k] = v;
-    if (properties) {
-      const props: Record<string, InputValue> = {};
-      for (const [k, v] of propValues) props[k] = v;
-      host.post({ type: 'save', values: out, properties: props });
-    } else {
-      host.post({ type: 'save', values: out });
-    }
+    save();
   });
+
+  // Leaving a field ends its edit
+  root.addEventListener('focusout', flush);
+
+  /** The line under the header: a note, or by default an error; an empty text hides it */
+  function showStatus(text: string, note = false): void {
+    statusEl.textContent = text;
+    statusEl.classList.toggle('pi-note', note);
+    statusEl.hidden = !text;
+  }
+
+  /** The values to save. A read-only input keeps its default, which a run would refuse as an override. */
+  function collect(from = values, fromProps = propValues): SavedValues {
+    const out: SavedValues = { values: {} };
+    for (const spec of specs) {
+      const value = from.get(spec.name);
+      if (value !== undefined && !isReadOnly(spec)) out.values[spec.name] = value;
+    }
+    if (properties) {
+      out.properties = {};
+      for (const key of PROPERTY_KEYS) {
+        const value = fromProps.get(key);
+        if (value !== undefined) out.properties[key] = value;
+      }
+    }
+    return out;
+  }
+
+  function save(): void {
+    const out = collect();
+    settledValues = JSON.stringify(out);
+    host.post({ type: 'save', ...out });
+  }
+
+  /** Saves the values unless they are the ones drawn or saved last */
+  function autoSave(): void {
+    clearTimeout(autoTimer);
+    autoTimer = undefined;
+    if (JSON.stringify(collect()) !== settledValues) save();
+  }
+
+  /** The user changed a value: a whole one, or one still being typed, stepped or picked */
+  function edited(whole: boolean): void {
+    if (!autoOn) return;
+    clearTimeout(autoTimer);
+    if (whole) autoSave();
+    else autoTimer = setTimeout(autoSave, AUTO_SAVE_MS);
+  }
+
+  function flush(): void {
+    if (autoTimer !== undefined) autoSave();
+  }
+
+  function setValue(spec: InputSpec, value: InputValue, whole: boolean): void {
+    values.set(spec.name, value);
+    edited(whole);
+  }
+
+  /** The Save button gives way to the automatic save; neither shows for a script without settings */
+  function showActions(): void {
+    const editable = specs.length > 0 || propValues.size > 0;
+    autoEl.hidden = !auto || !editable;
+    saveBtn.hidden = autoOn || !editable;
+  }
 
   resetBtn.addEventListener('click', () => {
     if (activeTab === 'properties') {
       for (const key of propValues.keys()) revertProperty(key);
       renderProperties();
+      edited(true);
       return;
     }
     for (const spec of specs) {
@@ -337,6 +437,7 @@ export function mountInputsForm(
       else values.delete(spec.name);
     }
     renderFields();
+    edited(true);
   });
 
   tabInputsBtn.addEventListener('click', () => showTab('inputs'));
@@ -344,29 +445,47 @@ export function mountInputsForm(
 
   function render(payload: InputsPayload): void {
     specs = payload.inputs;
+    properties = payload.properties ?? null;
     titleEl.textContent = payload.script;
     titleEl.title = payload.script;
-    values.clear();
-    for (const spec of specs) {
-      const v = payload.values[spec.name];
-      if (v !== undefined && !isReadOnly(spec)) values.set(spec.name, v);
-      else if (spec.defval !== null) values.set(spec.name, spec.defval);
-    }
-
-    properties = payload.properties ?? null;
-    propValues.clear();
-    for (const key of shownPropertyKeys()) {
-      const value = properties?.[key]?.value;
-      if (value !== null && value !== undefined) propValues.set(key, value);
-    }
-
     warningEl.hidden = !payload.warning;
     warningEl.textContent = payload.warning ?? '';
+
+    const sent = new Map<string, InputValue>();
+    for (const spec of specs) {
+      const v = payload.values[spec.name];
+      if (v !== undefined && !isReadOnly(spec)) sent.set(spec.name, v);
+      else if (spec.defval !== null) sent.set(spec.name, spec.defval);
+    }
+    const sentProps = new Map<string, InputValue>();
+    for (const key of shownPropertyKeys()) {
+      const value = properties?.[key]?.value;
+      if (value !== null && value !== undefined) sentProps.set(key, value);
+    }
+
+    const fields = JSON.stringify([specs, properties && shownPropertyKeys().map((key) => [key, properties?.[key]?.default])]);
+    const sentValues = JSON.stringify(collect(sent, sentProps));
+    // The host repeats itself or confirms a save: the fields stay, with the focus and what was typed since
+    const known = fields === drawnFields && [hostValues, settledValues].includes(sentValues);
+    hostValues = sentValues;
+    if (known) {
+      if (payload.tab) showTab(payload.tab);
+      return;
+    }
+
+    clearTimeout(autoTimer);
+    autoTimer = undefined;
+    drawnFields = fields;
+    settledValues = sentValues;
+    values.clear();
+    for (const [name, value] of sent) values.set(name, value);
+    propValues.clear();
+    for (const [key, value] of sentProps) propValues.set(key, value);
     statusEl.hidden = true;
 
     emptyEl.hidden = specs.length > 0;
-    saveBtn.hidden = specs.length === 0 && propValues.size === 0;
     tabsEl.hidden = !properties;
+    showActions();
     renderFields();
     renderProperties();
     // A payload that names no tab keeps the one open, as after a save
@@ -443,6 +562,7 @@ export function mountInputsForm(
     revert.addEventListener('click', () => {
       for (const key of keys) revertProperty(key);
       row.replaceWith(propertyRow(field));
+      edited(true);
     });
     row.appendChild(revert);
 
@@ -472,6 +592,7 @@ export function mountInputsForm(
       cb.addEventListener('change', () => {
         propValues.set(field.key, cb.checked);
         onChange();
+        edited(true);
       });
       return cb;
     }
@@ -488,6 +609,7 @@ export function mountInputsForm(
       select.addEventListener('change', () => {
         propValues.set(field.key, select.value);
         onChange();
+        edited(true);
       });
       return select;
     }
@@ -503,6 +625,7 @@ export function mountInputsForm(
       if (num.value.trim() !== '' && Number.isFinite(n)) {
         propValues.set(field.key, field.kind === 'int' ? Math.trunc(n) : n);
         onChange();
+        edited(false);
       }
     });
     return num;
@@ -521,6 +644,7 @@ export function mountInputsForm(
     select.addEventListener('change', () => {
       propValues.set(unit.key, select.value);
       onChange();
+      edited(true);
     });
     return select;
   }
@@ -684,7 +808,7 @@ export function mountInputsForm(
         if (current !== undefined && String(opt) === String(current)) o.selected = true;
         select.appendChild(o);
       }
-      select.addEventListener('change', () => values.set(spec.name, typedValue(spec, select.value)));
+      select.addEventListener('change', () => setValue(spec, typedValue(spec, select.value), true));
       return select;
     }
 
@@ -693,7 +817,7 @@ export function mountInputsForm(
       cb.type = 'checkbox';
       cb.id = id;
       cb.checked = current === true;
-      cb.addEventListener('change', () => values.set(spec.name, cb.checked));
+      cb.addEventListener('change', () => setValue(spec, cb.checked, true));
       return cb;
     }
 
@@ -708,7 +832,7 @@ export function mountInputsForm(
       field.title = 'UTC';
       field.addEventListener('input', () => {
         const ms = fieldToTime(field.value);
-        if (ms !== null) values.set(spec.name, ms);
+        if (ms !== null) setValue(spec, ms, false);
       });
       return field;
     }
@@ -726,10 +850,10 @@ export function mountInputsForm(
       picker.addEventListener('input', () => {
         const next = withPickedColor(values.get(spec.name), picker.value);
         text.value = next;
-        values.set(spec.name, next);
+        setValue(spec, next, false);
       });
       text.addEventListener('input', () => {
-        values.set(spec.name, text.value);
+        setValue(spec, text.value, false);
         const hex = toHex6(text.value);
         if (hex) picker.value = hex;
       });
@@ -742,7 +866,7 @@ export function mountInputsForm(
     txt.type = 'text';
     txt.id = id;
     txt.value = current !== undefined ? String(current) : '';
-    txt.addEventListener('input', () => values.set(spec.name, txt.value));
+    txt.addEventListener('input', () => setValue(spec, txt.value, false));
     return txt;
   }
 
@@ -757,7 +881,7 @@ export function mountInputsForm(
     num.value = current !== undefined ? String(current) : '';
     num.addEventListener('input', () => {
       const n = typedNumber(spec, num.value);
-      if (n !== null) values.set(spec.name, n);
+      if (n !== null) setValue(spec, n, false);
     });
     const wrap = el(doc, 'div', 'pi-numeric');
     wrap.appendChild(num);
@@ -838,11 +962,19 @@ export function mountInputsForm(
     flashTimer = setTimeout(() => show(false), 1200);
   }
 
+  // Enter ends the edit of a one-line field
+  root.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') flush();
+  });
+
   host.post({ type: 'ready', protocol: INPUTS_PROTOCOL });
 
   return {
+    flush,
     destroy(): void {
       stopListening();
+      clearTimeout(autoTimer);
+      root.removeEventListener('focusout', flush);
       doc.removeEventListener('click', unpin);
       clearTimeout(flashTimer);
       hideTip();

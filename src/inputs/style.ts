@@ -18,6 +18,9 @@ const CSS = `
   background: var(--pc-editor-background, #1e1e1e);
   border-bottom: 1px solid var(--pc-panel-border, #444); }
 .pyne-inputs .pi-header { padding: 8px 0 10px; display: flex; align-items: center; gap: 12px; }
+.pyne-inputs .pi-header.pi-wrap { flex-wrap: wrap; row-gap: 8px; }
+.pyne-inputs .pi-auto { display: inline-flex; flex: 0 1 auto; align-items: center; gap: 6px; font-size: 12px;
+  line-height: 1.4; cursor: pointer; }
 .pyne-inputs .pi-actions { display: flex; flex: 0 0 auto; align-items: center; gap: 8px; margin-left: auto; }
 .pyne-inputs .pi-actions > button { white-space: nowrap; }
 .pyne-inputs .pi-tabs { display: flex; gap: 2px; }
@@ -31,6 +34,7 @@ const CSS = `
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pyne-inputs .pi-warning { color: var(--pc-descriptionForeground, #999); font-size: 12px; padding: 8px 0; }
 .pyne-inputs .pi-status { padding: 0 0 8px; overflow-wrap: anywhere; color: var(--pc-errorForeground, #f48771); }
+.pyne-inputs .pi-status.pi-note { color: var(--pc-descriptionForeground, #999); }
 .pyne-inputs .pi-group { margin-top: 16px; }
 .pyne-inputs .pi-group > h3 { font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em;
   color: var(--pc-descriptionForeground, #999); margin: 0 0 6px; font-weight: 600; }

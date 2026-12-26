@@ -58,7 +58,8 @@ export interface InputsPayload {
 export type InputsInMessage =
   | { type: 'data'; payload: InputsPayload }
   | { type: 'showTab'; tab: InputsTab }
-  | { type: 'saved' }
+  /** The host took the values; a note says what is left to do before they show */
+  | { type: 'saved'; note?: string }
   | { type: 'error'; message: string };
 
 /** What the form sends to its host. */

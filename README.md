@@ -56,7 +56,9 @@ copy.
 
 The inputs form renders a script's `InputSpec` list, and a strategy's
 properties on a second tab: `mountInputsForm(container, host)` mounts it into a
-page, and the form posts `save` with the values when the user saves. PyneIDE
+page, and the form posts `save` with the values when the user saves. With the
+`autoSave` option the form gets a checkbox, and while it is on, every edit is
+saved by itself: a choice at once, a typed value after a pause. PyneIDE
 fills it from the script's `.toml`; a web app fills it from a compiled module's
 settings table. The form styles itself with the `--pc-*` theme tokens, scoped to
 its own root, so it can sit straight in a host page.

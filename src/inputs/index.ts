@@ -3,7 +3,7 @@
  *
  * @module inputs
  */
-export { mountInputsForm, PROPERTY_KEYS, type InputsForm, type InputsFormOptions } from './form';
+export { mountInputsForm, PROPERTY_KEYS, type InputsForm, type InputsFormOptions, type AutoSaveOptions } from './form';
 export {
   INPUTS_PROTOCOL,
   type InputSpec,
