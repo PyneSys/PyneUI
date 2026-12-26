@@ -11,8 +11,8 @@
  * - a slot's drawing ids are made unique across slots, and its bar indexes
  *   (drawings, trades) are moved onto the base's when its history started on
  *   another bar;
- * - an overlay script's metas get `force_overlay`, as the merged start has
- *   one `overlay` flag for all;
+ * - an overlay script's metas and drawings get `force_overlay`, as the merged
+ *   start has one `overlay` flag for all;
  * - a strategy slot gives the equity columns, the trades and the stats.
  *
  * The history is held back until the base and every slot are live, then sent
@@ -337,11 +337,12 @@ export class ChartComposer {
     return out;
   }
 
-  /** A drawing's state with its id unique across slots and its bar-index x
-   * coordinates on the base's bar indexes. */
+  /** A drawing's state with its id unique across slots, on the price pane if
+   * its script is, and its bar-index x coordinates on the base's bar indexes. */
   private drawingState(slot: SlotState, s: Record<string, unknown>): Record<string, unknown> {
     const out: Record<string, unknown> = { ...s };
     if (typeof s.id === 'number') out.id = this.drawingId(slot, s.id);
+    if (slot.start?.overlay) out.force_overlay = true;
     for (const nested of ['line1_state', 'line2_state']) {
       const line = s[nested];
       if (line && typeof line === 'object') {

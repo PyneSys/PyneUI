@@ -288,6 +288,36 @@ test('a slot whose history started a bar later is moved onto the base bar indexe
   assert.deepEqual(out.find((ev) => ev.e === 'openTrades').d, [{ entryBar: 2, exitBar: -1 }]);
 });
 
+test('an overlay script draws on the price pane, another one on its own', () => {
+  const { c, out, fire } = composer(['over', 'own']);
+  c.base(START());
+  c.base({ e: 'bars', d: [row(0, 1)] });
+  c.base({ e: 'live' });
+  const line = { id: 0, x1: 0, x2: 0 };
+  for (const id of ['over', 'own']) {
+    c.slot(id, START({ overlay: id === 'over' }));
+    c.slot(id, { e: 'bars', d: [row(0, 1)] });
+    c.slot(id, { e: 'drawings', d: [
+      { i: 0, op: 'create', obj: 'line', id: 0, s: line },
+      { i: 0, op: 'create', obj: 'linefill', id: 1, s: { id: 1, line1_state: line, line2_state: line } },
+    ] });
+    c.slot(id, { e: 'live' });
+  }
+  const drawn = out.filter((ev) => ev.e === 'drawings').flatMap((ev) => ev.d);
+  const onPrice = (obj: string) => drawn.filter((rec) => rec.obj === obj)
+    .map(({ s }) => (obj === 'line' ? s : s.line1_state).force_overlay);
+  assert.deepEqual(onPrice('line'), [true, undefined]);
+  assert.deepEqual(onPrice('linefill'), [true, undefined]);
+  // The forming bar's too
+  for (const id of ['over', 'own']) {
+    c.slot(id, { e: 'tick', ran: true, d: row(MIN, 2),
+      drawings: [{ i: 1, op: 'update', obj: 'line', id: 0, s: line }] });
+  }
+  c.base({ e: 'tick', ran: true, d: row(MIN, 2) });
+  fire(TICK);
+  assert.deepEqual(out.pop().drawings.map((rec: any) => rec.s.force_overlay), [true, undefined]);
+});
+
 test('a tick merges the base candle with the slots ticks of the same bar', () => {
   const { c, out, fire } = liveComposer();
   c.slot('a', { e: 'tick', ran: true, d: row(MIN, 2, [8]), colors: { x: '#00ff00ff' }, drawings: [] });
