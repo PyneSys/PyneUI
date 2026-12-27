@@ -93,6 +93,7 @@ import {
   type TableState,
 } from './drawings';
 import { LabelTooltip } from './labelTooltip';
+import { barLegend, barRange } from './missingPrices';
 import { createBarTimeFormatter, isDayPeriod, tradingDayMoment } from './barTime';
 import { TailCalc, datumReach, formatCountdown, msToPeriodEnd, periodMs } from './liveSeries';
 import { initToolbarOverflow, toolbarAnchor } from './toolbarOverflow';
@@ -661,7 +662,7 @@ function legendStyles(): DeepPartial<Styles> {
   const showRule = legendVisible ? 'always' : 'none';
   return {
     candle: { tooltip: {
-      showRule, showType: compactLegend ? 'rect' : 'standard', legend: { color: text },
+      showRule, showType: compactLegend ? 'rect' : 'standard', legend: { color: text, template: barLegend },
       rect: {
         color: scaleAlpha(
           cssVar('--pc-editorWidget-background', isDark() ? '#252526' : '#f3f3f3'),
@@ -903,8 +904,7 @@ function rowToBar(row: BarRow): PyneBar {
   return {
     timestamp: row[0],
     open: row[1] ?? NaN,
-    high: row[2] ?? NaN,
-    low: row[3] ?? NaN,
+    ...barRange(row[2], row[3]),
     close: row[4] ?? NaN,
     volume: row[5] ?? undefined,
     plots: row[6] ?? [],
@@ -3825,9 +3825,9 @@ function dataWindowModel(st: RunState): DataWindowModel | undefined {
     num('Low', bar.low, price),
     num('Close', bar.close, price),
   ];
-  const prevClose = index > 0 ? st.bars[index - 1].close : undefined;
-  if (typeof prevClose === 'number' && prevClose !== 0) {
-    const change = bar.close - prevClose;
+  const prevClose = index > 0 ? st.bars[index - 1].close : NaN;
+  const change = bar.close - prevClose;
+  if (Number.isFinite(change) && prevClose !== 0) {
     const pct = (change / prevClose) * 100;
     barRows.push({
       label: 'Change',
