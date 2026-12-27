@@ -286,10 +286,6 @@ export function formatAxis(value: number, step: number): string {
   return `${sign}${(abs / unit).toFixed(stepDecimals(step / unit))}${suffix}`;
 }
 
-function dateLabel(timestamp: number): string {
-  return new Date(timestamp).toISOString().slice(0, 10);
-}
-
 /**
  * Retain local extrema while capping canvas work to roughly two points per
  * horizontal pixel. A plain stride would hide the spikes that matter most in
@@ -327,7 +323,8 @@ function displayPoints(points: readonly EquityPoint[], width: number): EquityPoi
 export function drawEquityCurve(
   canvas: HTMLCanvasElement,
   summary: EquitySummary,
-  theme: EquityTheme
+  theme: EquityTheme,
+  dateLabel: (timestamp: number) => string
 ): EquityLayout | undefined {
   const bounds = canvas.getBoundingClientRect();
   const width = Math.max(1, Math.floor(bounds.width));

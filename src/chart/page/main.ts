@@ -67,8 +67,6 @@ import { DEFAULT_PRICE_SCALE, PRICE_SCALE_OPTIONS, type PriceScaleId } from '../
 import { ColorTrack } from './colorTrack';
 import {
   DataWindowView,
-  createBarTimeFormatter,
-  formatBarTime,
   formatPlotValue,
   type DataWindowMode,
   type DataWindowModel,
@@ -95,6 +93,7 @@ import {
   type TableState,
 } from './drawings';
 import { LabelTooltip } from './labelTooltip';
+import { createBarTimeFormatter, isDayPeriod, tradingDayMoment } from './barTime';
 import { TailCalc, datumReach, formatCountdown, msToPeriodEnd, periodMs } from './liveSeries';
 import { initToolbarOverflow, toolbarAnchor } from './toolbarOverflow';
 import { DrawingTools } from './drawingTools';
@@ -1124,7 +1123,8 @@ function startRun(start: StartEvent): void {
   // developing a script, since log/debug output is indexed by it.
   chart.setFormatter({
     formatDate: ({ dateTimeFormat, timestamp, template, type }) => {
-      const text = utils.formatDate(dateTimeFormat, timestamp, template);
+      const moment = isDayPeriod(start.syminfo.period) ? tradingDayMoment(timestamp, dateTimeFormat) : timestamp;
+      const text = utils.formatDate(dateTimeFormat, moment, template);
       if (type !== 'crosshair') return text;
       const idx = state?.tsToIndex.get(timestamp);
       return idx === undefined || !state ? text : `${text} (${idx + state.barBase})`;
@@ -3056,12 +3056,18 @@ let activeTab: 'performance' | 'trades' | 'stats' | 'robustness' = 'trades';
 let bottomPanelHeight: number | undefined;
 let panelResizeFrame: number | undefined;
 let selectedTradeIndex: number | undefined;
+
+/** The time of a bar of the shown run, as its axis writes it. */
+function barTime(timestamp: number): string {
+  return createBarTimeFormatter(state?.start.syminfo.timezone, state?.start.syminfo.period)(timestamp);
+}
+
 const performanceCrosshair = tabBodyEl
   ? new EquityCrosshair(
       tabBodyEl,
       (point) => {
         const index = state?.tsToIndex.get(point.timestamp);
-        const time = new Date(point.timestamp).toISOString().replace('T', ' ').slice(0, 19);
+        const time = barTime(point.timestamp);
         return index === undefined || !state ? time : `${time} (${index + state.barBase})`;
       },
       revealTradeAtTimestamp
@@ -3183,7 +3189,7 @@ function drawPerformance(): void {
     negative: p.down,
     crosshairBackground: isDark() ? '#555' : '#333',
   };
-  const layout = drawEquityCurve(canvas, summary, theme);
+  const layout = drawEquityCurve(canvas, summary, theme, (timestamp) => barTime(timestamp).slice(0, 10));
   if (layout) performanceCrosshair?.update(canvas, overlay, summary, theme, layout);
 }
 
@@ -3296,7 +3302,7 @@ function renderTrades(): string {
     return '<span class="muted">No trades (yet).</span>';
   }
   const d = mintickDecimals(st.start.syminfo.mintick);
-  const formatTime = createBarTimeFormatter(st.chart.getTimezone());
+  const formatTime = createBarTimeFormatter(st.start.syminfo.timezone, st.start.syminfo.period);
   const tradeTime = (ts: number): string =>
     ts > 0 && Number.isFinite(new Date(ts).getTime()) ? formatTime(ts).slice(0, 16) : '—';
   const rows = trades
@@ -3871,10 +3877,9 @@ function dataWindowModel(st: RunState): DataWindowModel | undefined {
       });
     }
   }
-  const tz = st.start.syminfo.timezone;
   return {
     barIndex: index + st.barBase,
-    time: formatBarTime(bar.timestamp, typeof tz === 'string' ? tz : undefined),
+    time: barTime(bar.timestamp),
     mode,
     sections,
   };
