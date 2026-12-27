@@ -2739,10 +2739,15 @@ scaleLogEl?.addEventListener('click', () => pickPriceScale('logarithm'));
 scalePercentEl?.addEventListener('click', () => pickPriceScale('percentage'));
 scaleAutoEl?.addEventListener('click', () => setPriceAxisAuto(!isPriceAxisAuto()));
 
-// A y-axis drag or wheel-zoom turns auto-fit off without any event to listen
-// for, so the button state is refreshed after any pointer interaction with the
-// chart. Reading the flag is a plain property read — cheap enough for this.
-window.addEventListener('pointerup', () => syncScaleControls());
+// A y-axis drag or wheel-zoom turns auto-fit off, and a double-click on the
+// axis turns it back on, without any event to listen for, so the button state
+// is refreshed after any pointer interaction with the chart. Reading the flag
+// is a plain property read — cheap enough for this. KLineChart handles the
+// double-click in its own `mouseup` / `touchend` listeners on the root element;
+// `pointerup` comes before those and would still read the old flag, while the
+// same events on the window come after them.
+window.addEventListener('mouseup', () => syncScaleControls());
+window.addEventListener('touchend', () => syncScaleControls(), { passive: true });
 container.addEventListener('wheel', () => syncScaleControls(), { passive: true });
 
 // --- Live re-theming -------------------------------------------------------
