@@ -100,6 +100,7 @@ import { LabelTooltip } from './labelTooltip';
 import { pendingDefinition, registerLegendSpinner, spinLegend, SPINNER_TEXT } from './legendSpinner';
 import { barLegend, barRange } from './missingPrices';
 import { pendingScripts } from './pendingScripts';
+import { plotAt, type DrawnPlots } from './plotHits';
 import { createBarTimeFormatter, isDayPeriod, tradingDayMoment } from './barTime';
 import { HLINE_DEFAULT, assignListColors, fillListColor, recolor, styledMeta, stylePlot } from './styles';
 import { TailCalc, datumReach, formatCountdown, msToPeriodEnd, periodMs } from './liveSeries';
@@ -135,6 +136,7 @@ import {
   type FillItem,
   type FillSource,
   type MarkerDrawEnv,
+  type MarkerHit,
   type MarkerItem,
   type PlotDatum,
   type PlotDrawItem,
@@ -438,6 +440,9 @@ interface RunState {
   hidden: Set<string>;
   /** The indicators drawn on each pane, by pane id. */
   layers: Map<string, PaneLayers>;
+  /** What the plot layers painted last, by pane id: a double-click finds the
+   * plot it hit there. */
+  drawnPlots: Map<string, DrawnPlots>;
   /** The panes below the price and the heights they were last given. */
   paneHeights: Map<string, number>;
   /** Bar index -> trade glyphs, rebuilt whenever trades/bars grow. */
@@ -557,14 +562,16 @@ const container = document.getElementById('chart') as HTMLDivElement;
 const labelTooltip = container.parentElement && new LabelTooltip(
   container.parentElement,
   container,
-  (pane) => {
-    if (!isFrozen() && !breakpointSelectionLabel && !measureDrawing && !drawingTools.isDrawing()) {
-      return state?.chart.getDom(pane, 'main')?.getBoundingClientRect();
-    }
-    return undefined;
-  },
+  (pane) => (pointerBusy() ? undefined : state?.chart.getDom(pane, 'main')?.getBoundingClientRect()),
   (target) => host.post({ type: 'openLabelLink', target })
 );
+
+/** The pointer has another job than pointing at things: a snapshot covers the
+ * chart, a breakpoint's bar is being picked, or a drawing is being placed. */
+function pointerBusy(): boolean {
+  return isFrozen() || !!breakpointSelectionLabel || measureDrawing || drawingTools.isDrawing();
+}
+
 const scriptLegendEl = document.getElementById('script-legend');
 
 function syncScriptLegend(start: StartEvent): void {
@@ -1219,6 +1226,7 @@ function startRun(start: StartEvent): void {
     ended: false,
     plotPane: new Map(),
     layers: new Map(),
+    drawnPlots: new Map(),
     paneHeights: new Map(),
     hidden: hiddenPlots,
     showVolume: false,
@@ -1766,7 +1774,8 @@ function rebuildPlotIndicators(st: RunState): void {
     precision: number,
     candles: CandleItem[],
     fills: FillItem[],
-    statusIdx: number[]
+    statusIdx: number[],
+    drawn: DrawnPlots
   ) => {
     // Dynamic plots resolve their per-bar color in calc (ColorTrack lookups
     // are amortized O(1) over ascending bar indices); the figures' styles
@@ -1789,6 +1798,7 @@ function rebuildPlotIndicators(st: RunState): void {
     const figures: PlotFigureSpec[] = lineIdx.map((i) => {
       const meta = st.plotMeta.get(st.plotKeys[i]);
       const staticColor = plotColor(meta, i);
+      drawn.lines.push({ plotIndex: i, meta: meta ?? { id: st.plotKeys[i], kind: 'plot' }, staticColor });
       if (meta && (meta.style === 'stepline' || meta.style === 'steplinebr')) {
         stepItems.push({ plotIndex: i, meta, staticColor });
       }
@@ -1905,23 +1915,17 @@ function rebuildPlotIndicators(st: RunState): void {
           }
           return out;
         }),
-      draw:
-        stepItems.length ||
-        areaItems.length ||
-        trackItems.length ||
-        candles.length ||
-        fills.length
-          ? (params: IndicatorDrawParams) => {
-              const env = drawEnv(st, params, false);
-              drawFills(env, fills);
-              drawPlotCandles(env, candles);
-              drawAreas(env, areaItems);
-              drawTrackprices(env, trackItems);
-              drawSteplines(env, stepItems);
-              // Not a cover: the framework still draws the line figures after.
-              return false;
-            }
-          : null,
+      draw: (params: IndicatorDrawParams) => {
+        const env = drawEnv(st, params, false);
+        drawn.env = env;
+        drawFills(env, fills);
+        drawPlotCandles(env, candles);
+        drawAreas(env, areaItems);
+        drawTrackprices(env, trackItems);
+        drawSteplines(env, stepItems);
+        // Not a cover: the framework still draws the line figures after.
+        return false;
+      },
     };
   };
 
@@ -1930,7 +1934,8 @@ function rebuildPlotIndicators(st: RunState): void {
   const makeMarkerDefinition = (
     markers: MarkerItem[],
     arrows: ArrowItem[],
-    overlay: boolean
+    overlay: boolean,
+    drawn: DrawnPlots
   ) => ({
     name: 'PyneMarkers',
     shortName: NO_LEGEND,
@@ -1938,8 +1943,10 @@ function rebuildPlotIndicators(st: RunState): void {
     calc: () => [],
     draw: (params: IndicatorDrawParams) => {
       const env = drawEnv(st, params, overlay);
-      drawArrows(env, arrows);
-      drawMarkers(env, markers);
+      const hits: MarkerHit[] = [];
+      drawArrows(env, arrows, hits);
+      drawMarkers(env, markers, hits);
+      drawn.markers = hits;
       return false;
     },
   });
@@ -1970,21 +1977,24 @@ function rebuildPlotIndicators(st: RunState): void {
   if (barcolorChanged) st.chart.setStyles({});
 
   st.legendScripts.clear();
+  st.drawnPlots.clear();
   for (const [paneId, { indices, status, hlines, backgrounds, fills }] of panes) {
     const onPrice = paneId === PRICE_PANE_ID;
     const { lineIdx, markers, arrows, candles } = splitGroup(indices);
+    const drawn: DrawnPlots = { lines: [], hlines, candles, markers: [] };
+    st.drawnPlots.set(paneId, drawn);
     const hasPlots = lineIdx.length || hlines.length || candles.length || fills.length || status.length;
     const precision = onPrice
       ? mintickDecimals(st.start.syminfo.mintick)
       : panePrecision([...lineIdx.map((i) => st.plotMeta.get(st.plotKeys[i])), ...hlines], 2);
     const plots = hasPlots
-      ? makeDefinition(paneScript(st, paneId), lineIdx, hlines, precision, candles, fills, status)
+      ? makeDefinition(paneScript(st, paneId), lineIdx, hlines, precision, candles, fills, status, drawn)
       : undefined;
     setPaneLayer(st, paneId, 'plots', plots, 0);
     const named = plots?.figures.flatMap(({ title, script }) => (title !== undefined && script ? [script] : []));
     if (named?.length) st.legendScripts.set(paneId, new Set(named));
     setPaneLayer(st, paneId, 'markers',
-      markers.length || arrows.length ? makeMarkerDefinition(markers, arrows, onPrice) : undefined, 1);
+      markers.length || arrows.length ? makeMarkerDefinition(markers, arrows, onPrice, drawn) : undefined, 1);
     setPaneLayer(st, paneId, 'background', backgrounds.length ? makeBgDefinition(backgrounds) : undefined, -1);
   }
   layoutPanes(st);
@@ -4117,6 +4127,63 @@ container.addEventListener('pointerleave', () => {
   dataWindowHeld = dataWindowHover;
   dataWindowHover = undefined;
   refreshDataWindow();
+});
+
+// --- Double-click on a plot: its script's settings --------------------------
+
+/** How long after a press that placed or picked something a double-click still
+ * belongs to it, in ms. */
+const PRESS_OWNED_MS = 600;
+/** When the pointer was last pressed while it had another job. */
+let ownedPressAt = Number.NEGATIVE_INFINITY;
+
+/** The plot under a mouse event, unless something of the user's own lies above it. */
+function plotUnder(event: MouseEvent): PlotMetaRecord | undefined {
+  const st = state;
+  if (!st || pointerBusy()) return undefined;
+  // Absent from KLineChart's published types; without it only drawings lose their precedence
+  const store = (st.chart as { getChartStore?: () => { getHoverOverlayInfo?: () => { overlay: unknown } } })
+    .getChartStore?.();
+  if (store?.getHoverOverlayInfo?.().overlay) return undefined;
+  for (const [paneId, drawn] of st.drawnPlots) {
+    const bounds = st.chart.getDom(paneId, 'main')?.getBoundingClientRect();
+    if (!bounds) continue;
+    const x = event.clientX - bounds.left;
+    const y = event.clientY - bounds.top;
+    if (x < 0 || y < 0 || x >= bounds.width || y >= bounds.height) continue;
+    const meta = plotAt(drawn, x, y);
+    // A dashboard chart opens the settings by the script, so the plot must name one
+    return meta && (!currentCell() || meta.script !== undefined) ? meta : undefined;
+  }
+  return undefined;
+}
+
+container.addEventListener('pointerdown', (event) => {
+  if (pointerBusy()) ownedPressAt = event.timeStamp;
+}, true);
+container.addEventListener('dblclick', (event) => {
+  if (event.button !== 0 || event.timeStamp - ownedPressAt < PRESS_OWNED_MS) return;
+  const plot = plotUnder(event);
+  if (!plot) return;
+  if (currentCell()) cellAction({ kind: 'editScript', id: plot.script ?? '' });
+  else host.post({ type: 'editScript' });
+});
+
+// The hand over a plot says that it can be clicked. KLineChart learns what the
+// pointer is over from the same `mousemove`, on an element inside this one.
+let plotHoverFrame: number | undefined;
+let plotHoverEvent: MouseEvent | undefined;
+container.addEventListener('mousemove', (event) => {
+  plotHoverEvent = event;
+  plotHoverFrame ??= requestAnimationFrame(() => {
+    plotHoverFrame = undefined;
+    const last = plotHoverEvent;
+    container.classList.toggle('over-plot', !!last && !last.buttons && !!plotUnder(last));
+  });
+});
+container.addEventListener('mouseleave', () => {
+  plotHoverEvent = undefined;
+  container.classList.remove('over-plot');
 });
 
 tbBreakpointsEl?.addEventListener('click', (event) => {

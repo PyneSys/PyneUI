@@ -259,6 +259,15 @@ export interface MarkerDrawEnv {
   colorAt(channel: string, barIndex: number): ColorEnc | undefined;
 }
 
+/** Where a marker or an arrow was painted, in the pane's own pixels. */
+export interface MarkerHit {
+  meta: PlotMetaRecord;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
 const MARKER_EDGE_PAD = 8;
 const MARKER_BAR_PAD = 6;
 export const MARKER_STACK_GAP = 4;
@@ -266,7 +275,7 @@ export const MARKER_STACK_GAP = 4;
 /** The plot's value as displayed at barIndex: offset shifts the source bar,
  * show_last blanks everything before the last N bars (same rules the
  * indicator calc applies to the line figures). */
-function displayedValue(
+export function displayedValue(
   env: MarkerDrawEnv,
   meta: PlotMetaRecord,
   plotIndex: number,
@@ -349,7 +358,7 @@ export function drawSteplines(env: MarkerDrawEnv, items: PlotDrawItem[]): void {
 
 /** Shared dynamic-or-static color resolution for draw-callback plots: the
  * channel value at the bar (shifted back by offset), null = na (skip). */
-function drawItemColor(
+export function drawItemColor(
   env: MarkerDrawEnv,
   item: PlotDrawItem,
   barIndex: number
@@ -466,9 +475,10 @@ export interface ArrowItem {
  * pointing at it, negatives a down arrow above it. Arrow length scales with
  * |value| relative to the series' maximum between minheight and maxheight
  * pixels (Pine's rule). In a non-price pane the arrows grow from the pane
- * edges. Dynamic colors ride the plot's (colorup, colordown) channel.
+ * edges. Dynamic colors ride the plot's (colorup, colordown) channel. `hits`
+ * collects where they landed.
  */
-export function drawArrows(env: MarkerDrawEnv, items: ArrowItem[]): void {
+export function drawArrows(env: MarkerDrawEnv, items: ArrowItem[], hits: MarkerHit[]): void {
   const { ctx, bars } = env;
   const total = bars.length;
   const from = Math.max(0, env.visibleFrom);
@@ -526,6 +536,7 @@ export function drawArrows(env: MarkerDrawEnv, items: ArrowItem[]): void {
       ctx.lineTo(x + halfW, tip + dir * headLen);
       ctx.closePath();
       ctx.fill();
+      hits.push({ meta, x: x - halfW, y: Math.min(tip, tail), width: halfW * 2, height: h });
     }
   }
 }
@@ -850,9 +861,9 @@ export function drawFills(env: MarkerDrawEnv, items: FillItem[]): void {
  * above/below the bar (overlay) or pinned to the pane edge, stacked outward
  * in call order when several land on the same bar. `location.absolute` uses
  * the stored value on the pane's y-axis. Dynamic colors ride the plot's
- * (color, textcolor) channel.
+ * (color, textcolor) channel. `hits` collects where they landed.
  */
-export function drawMarkers(env: MarkerDrawEnv, items: MarkerItem[]): void {
+export function drawMarkers(env: MarkerDrawEnv, items: MarkerItem[], hits: MarkerHit[]): void {
   const { ctx, bars } = env;
   const total = bars.length;
   const from = Math.max(0, env.visibleFrom);
@@ -927,10 +938,14 @@ export function drawMarkers(env: MarkerDrawEnv, items: MarkerItem[]): void {
       ctx.textBaseline = 'middle';
       ctx.fillStyle = color;
       ctx.fillText(glyph, x, y);
+      hits.push({ meta, x: x - px / 2, y: y - px / 2, width: px, height: px });
       if (meta.text) {
         ctx.font = `${textPx}px sans-serif`;
         ctx.fillStyle = textcolor ?? color;
-        ctx.fillText(meta.text, x, y + outward * (px / 2 + textPx / 2 + 2));
+        const textY = y + outward * (px / 2 + textPx / 2 + 2);
+        ctx.fillText(meta.text, x, textY);
+        const { width } = ctx.measureText(meta.text);
+        hits.push({ meta, x: x - width / 2, y: textY - textPx / 2, width, height: textPx });
       }
     }
   }

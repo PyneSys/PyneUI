@@ -21,7 +21,7 @@ import type { PriceScaleId } from './priceScale';
 import type { ScriptStyle, StylePlot } from './scriptStyle';
 
 /** The version of this message contract, sent in `ready`. Raise it on any change. */
-export const CHART_PROTOCOL = 3;
+export const CHART_PROTOCOL = 4;
 
 /** One visual chart marker aggregated from every native source breakpoint on
  * this script that contains the same managed time condition. */
@@ -139,6 +139,9 @@ export type ChartOutMessage =
   | { type: 'ready'; protocol: number }
   | { type: 'openCsv'; which: 'plot' | 'trades' }
   | { type: 'editProperties' }
+  /** A plot was double-clicked: open its script's settings. A dashboard cell
+   * asks with its `editScript` action instead, which names the script. */
+  | { type: 'editScript' }
   /** Toolbar pick: the host owns persistence, the webview only asks. */
   | { type: 'setCandleStyle'; style: CandleStyleId }
   | { type: 'setPriceScale'; scale: PriceScaleId }

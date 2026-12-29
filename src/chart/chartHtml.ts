@@ -706,6 +706,8 @@ ${(opts.headScripts ?? []).map((script) => scriptTag(script, opts.nonce) + '\n')
   }
   #data-window .dw-value.dw-na { color: var(--pc-descriptionForeground); font-style: italic; }
   #chart { position: absolute; inset: 0; }
+  /* KLineChart sets its crosshair cursor on its own elements */
+  #chart.over-plot * { cursor: pointer !important; }
   #breakpoint-pick {
     position: absolute; z-index: 12; top: 8px; left: 50%; transform: translateX(-50%);
     display: flex; align-items: center; gap: 8px; max-width: calc(100% - 24px);
