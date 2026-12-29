@@ -1,7 +1,7 @@
 /**
  * Meta-driven plot rendering: maps pynecore PlotMeta records onto KLineChart
- * indicator figures (real Pine colors/styles instead of the palette-by-index
- * fallback). A1+A2 scope: kind 'plot' (line/linebr/histogram/columns/circles/
+ * indicator figures (real Pine colors/styles; a plot without a meta gets a
+ * palette color by its index). A1+A2 scope: kind 'plot' (line/linebr/histogram/columns/circles/
  * cross/stepline/steplinebr), kind 'hline' as a constant line figure, and
  * kind 'shape'/'char' markers painted by the group indicator's draw callback
  * (a figure datum's value would feed the y-axis autoscale — see
@@ -19,22 +19,15 @@
  * legends skip figures without a string title.
  */
 import type { ColorEnc, PlotMetaRecord } from '../records';
+import { displayIn } from './panes';
+import { ARROW_DOWN_DEFAULT, ARROW_UP_DEFAULT, FILL_DEFAULT, HLINE_DEFAULT, PLOT_COLORS } from './styles';
 
-export type PaneTarget = 'overlay' | 'pane' | 'hidden';
-
-/** Kinds the chart can currently render (everything else is hidden). */
-const RENDERABLE_KINDS = new Set([
-  'plot',
-  'shape',
-  'char',
-  'hline',
-  'arrow',
-  'bgcolor',
-  'candle',
-  'bar',
-  'barcolor',
-  'fill',
-]);
+/** A plot's static color, wherever it shows: the line, the status line, the
+ * data window. One without a meta (pynecore < 6.6) takes a color by its index. */
+export function plotColor(meta: PlotMetaRecord | undefined, plotIndex: number): string {
+  if (!meta) return PLOT_COLORS[plotIndex % PLOT_COLORS.length];
+  return meta.color ?? PLOT_COLORS[0];
+}
 
 /** Stand-in for na colors: the datum keeps its slot but paints nothing. */
 const TRANSPARENT = '#00000000';
@@ -43,42 +36,6 @@ const TRANSPARENT = '#00000000';
  * resolved per-bar colors for dynamic plots (string) — null means na color,
  * absent means "before the first change" (use the static color). */
 export type PlotDatum = Record<string, number | string | null | undefined>;
-
-/** Whether a plot's `display` covers a chart location. Pine's display.* is a
- * set of locations: a plot shows only where its set says. No `display` is
- * Pine's default, display.all; the single-name form comes from
- * pynecore < 6.12.1. */
-export function displayIn(display: PlotMetaRecord['display'], place: string): boolean {
-  if (display === undefined) return true;
-  if (Array.isArray(display)) return display.includes(place);
-  return display === 'all' || display === place;
-}
-
-/** Which pane a plot renders in; 'hidden' = not rendered at all. A key
- * without a meta (pynecore < 6.6) keeps the legacy script-level behavior.
- * hline has no force_overlay, so it simply follows the script pane. */
-export function paneFor(
-  meta: PlotMetaRecord | undefined,
-  scriptOverlay: boolean
-): PaneTarget {
-  if (!meta) return scriptOverlay ? 'overlay' : 'pane';
-  if (!RENDERABLE_KINDS.has(meta.kind) || !displayIn(meta.display, 'pane')) return 'hidden';
-  return meta.force_overlay || scriptOverlay ? 'overlay' : 'pane';
-}
-
-/** The pane whose status line shows a plot that is NOT drawn there — a
- * display holding status_line without pane (Pine's
- * `display.status_line + display.data_window`, for instance). Undefined for
- * every other plot. Only value-carrying line plots qualify: markers and
- * candles have no single status-line value. */
-export function statusOnlyPane(
-  meta: PlotMetaRecord | undefined,
-  scriptOverlay: boolean
-): Exclude<PaneTarget, 'hidden'> | undefined {
-  if (!meta || meta.kind !== 'plot' || displayIn(meta.display, 'pane')) return undefined;
-  if (!displayIn(meta.display, 'status_line')) return undefined;
-  return meta.force_overlay || scriptOverlay ? 'overlay' : 'pane';
-}
 
 /**
  * A legend-only figure for a status-line-only plot. Its datum holds the
@@ -92,9 +49,8 @@ export function buildStatusFigure(
   key: string,
   colorKey: string,
   title: string,
-  fallbackColor: string
+  staticColor: string
 ): PlotFigureSpec {
-  const staticColor = meta.color ?? fallbackColor;
   return {
     key,
     title,
@@ -105,19 +61,6 @@ export function buildStatusFigure(
       return { color: typeof c === 'string' ? c : staticColor };
     },
   };
-}
-
-/** Highest declared precision among the pane's members (fallback when none
- * of them declares one). */
-export function panePrecision(
-  metas: Array<PlotMetaRecord | undefined>,
-  fallback: number
-): number {
-  let p = -1;
-  for (const m of metas) {
-    if (typeof m?.precision === 'number') p = Math.max(p, m.precision);
-  }
-  return p >= 0 ? p : fallback;
 }
 
 /** Per-figure pixel coordinates the framework hands to attrs callbacks:
@@ -151,10 +94,9 @@ export function buildFigure(
   key: string,
   colorKey: string,
   title: string | undefined,
-  fallbackColor: string
+  staticColor: string
 ): PlotFigureSpec {
   const linewidth = meta?.linewidth ?? 1;
-  const staticColor = meta?.color ?? fallbackColor;
   const dynamic = meta?.dynamic === true;
   const colorOf = (datum: PlotDatum | null | undefined): string => {
     if (!dynamic) return staticColor;
@@ -239,9 +181,9 @@ export function buildFigure(
 /** hline as a constant-value line figure: it participates in the pane's
  * y-axis autoscale (as in Pine) and shows up in the tooltip. Dotted/dashed
  * are both KLineChart 'dashed' lines with different dash patterns. */
-export function buildHlineFigure(meta: PlotMetaRecord, key: string): PlotFigureSpec {
+export function buildHlineFigure(meta: PlotMetaRecord, key: string, title: string): PlotFigureSpec {
   const styles: Record<string, unknown> = {
-    color: meta.color ?? '#2962FFFF',
+    color: meta.color ?? HLINE_DEFAULT,
     size: meta.linewidth ?? 1,
     style: meta.linestyle === 'dotted' || meta.linestyle === 'dashed' ? 'dashed' : 'solid',
   };
@@ -249,7 +191,7 @@ export function buildHlineFigure(meta: PlotMetaRecord, key: string): PlotFigureS
   else if (meta.linestyle === 'dashed') styles.dashedValue = [8, 4];
   return {
     key,
-    title: `${meta.title ?? meta.id}: `,
+    title: displayIn(meta.display, 'status_line') ? `${title}: ` : undefined,
     type: 'line',
     styles: () => styles,
   };
@@ -342,8 +284,8 @@ function displayedValue(
 export interface PlotDrawItem {
   plotIndex: number;
   meta: PlotMetaRecord;
-  /** Palette color used by the figure when the meta carries no color. */
-  fallbackColor: string;
+  /** The plot's static color. */
+  staticColor: string;
 }
 
 /**
@@ -410,10 +352,10 @@ function drawItemColor(
   item: PlotDrawItem,
   barIndex: number
 ): string | null {
-  const { meta, fallbackColor } = item;
-  if (!meta.dynamic) return meta.color ?? fallbackColor;
+  const { meta, staticColor } = item;
+  if (!meta.dynamic) return staticColor;
   const enc = env.colorAt(meta.id, barIndex - (meta.offset ?? 0));
-  if (enc === undefined) return meta.color ?? fallbackColor;
+  if (enc === undefined) return staticColor;
   return typeof enc === 'string' ? enc : null;
 }
 
@@ -510,9 +452,6 @@ export function drawTrackprices(env: MarkerDrawEnv, items: PlotDrawItem[]): void
 }
 
 // --- plotarrow --------------------------------------------------------------
-
-const ARROW_UP_DEFAULT = '#4CAF50';
-const ARROW_DOWN_DEFAULT = '#F23645';
 
 /** One plotarrow plot: its raw series column plus its meta. */
 export interface ArrowItem {
@@ -758,9 +697,6 @@ export function barcolorAt(
 }
 
 // --- fill -------------------------------------------------------------------
-
-/** TV's default fill color when the call carries none. */
-const FILL_DEFAULT = '#2196F3';
 
 /** One side of a fill: a plot column (with the plot's own meta, so its
  * offset/show_last apply) or an hline's constant price. */

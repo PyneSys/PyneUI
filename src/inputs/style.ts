@@ -101,6 +101,14 @@ const CSS = `
 .pyne-inputs .pi-after select { width: auto; max-width: 100%; }
 .pyne-inputs .pi-property > label { align-self: start; padding-top: 2px; }
 .pyne-inputs .pi-property > .pi-help, .pyne-inputs .pi-property > .pi-revert { align-self: start; margin-top: 2px; }
+.pyne-inputs .pi-check { display: inline-flex; align-items: center; gap: 6px; min-width: 0; cursor: pointer; }
+.pyne-inputs .pi-check > span { min-width: 0; overflow-wrap: anywhere; }
+.pyne-inputs .pi-plot { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) 18px 0; }
+.pyne-inputs .pi-plot select { flex: 0 1 auto; width: auto; max-width: 100%; }
+.pyne-inputs .pi-plot .pi-control > input[type=number] { flex: 0 1 6rem; width: 6rem; }
+.pyne-inputs .pi-color { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 4px; }
+.pyne-inputs .pi-color > input[type=number] { flex: 0 0 3.5rem; width: 3.5rem; min-width: 0; }
+.pyne-inputs .pi-color-name { color: var(--pc-descriptionForeground, #999); font-size: 12px; }
 .pyne-inputs .pi-field.pi-modified > label { font-weight: 600; }
 .pyne-inputs .pi-field.pi-modified > label::before { content: '●'; font-size: 8px; margin-right: 6px;
   vertical-align: middle; color: var(--pc-focusBorder, var(--pc-button-background, #0e639c)); }

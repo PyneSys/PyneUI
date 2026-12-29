@@ -14,7 +14,11 @@
  * indices map to valid pixels).
  */
 import type { DrawingEventRecord, DrawingFamily } from '../records';
+import { homePaneId } from './panes';
 import type { MarkerDrawEnv } from './plotStyles';
+
+/** What routes a drawing to its pane (see `homePaneId`). */
+type PaneRouted = { force_overlay?: boolean; pane?: string };
 
 // --- serialized state shapes (pynecore core/viz.py _*_dict) -----------------
 // Colors are #RRGGBBAA or null; enums are attribute names; na -> null.
@@ -31,6 +35,7 @@ export interface LineState {
   style?: string | null;
   width?: number | null;
   force_overlay?: boolean;
+  pane?: string;
 }
 
 export interface LabelState {
@@ -49,6 +54,7 @@ export interface LabelState {
   /** Text styles ('bold', 'italic'); [] is text.format_none. */
   text_formatting?: string[] | null;
   force_overlay?: boolean;
+  pane?: string;
 }
 
 export interface BoxState {
@@ -72,6 +78,7 @@ export interface BoxState {
   /** Text styles ('bold', 'italic'); [] is text.format_none. */
   text_formatting?: string[] | null;
   force_overlay?: boolean;
+  pane?: string;
 }
 
 export interface TableCellState {
@@ -104,6 +111,7 @@ export interface TableState {
   border_color?: string | null;
   border_width?: number | null;
   force_overlay?: boolean;
+  pane?: string;
   cells: TableCellState[];
 }
 
@@ -124,6 +132,7 @@ export interface PolylineState {
   line_style?: string | null;
   line_width?: number | null;
   force_overlay?: boolean;
+  pane?: string;
 }
 
 export interface LinefillState {
@@ -230,24 +239,21 @@ export class DrawingStore {
     if (tables) this.tableVersion++;
   }
 
-  /** Any canvas-drawn object routed to the given pane (tables excluded —
-   * they live in the HTML layer). */
-  hasCanvasFor(overlay: boolean, scriptOverlay: boolean): boolean {
-    const match = (fo: boolean | undefined): boolean =>
-      ((fo ?? false) || scriptOverlay) === overlay;
-    const any = (family: DrawingFamily, objects: Iterable<{ force_overlay?: boolean }>): boolean => {
-      if (this.hidden.has(family)) return false;
-      for (const object of objects) if (match(object.force_overlay)) return true;
-      return false;
+  /** The panes that have a canvas-drawn object (tables excluded — they live in
+   * the HTML layer). */
+  canvasPanes(scriptOverlay: boolean): Set<string> {
+    const panes = new Set<string>();
+    const add = (family: DrawingFamily, objects: Iterable<PaneRouted | undefined>): void => {
+      if (this.hidden.has(family)) return;
+      for (const object of objects) panes.add(homePaneId(object, scriptOverlay));
     };
-    if (any('line', this.lines.values()) || any('label', this.labels.values()) ||
-        any('box', this.boxes.values()) || any('polyline', this.polylines.values())) return true;
-    if (!this.hidden.has('linefill')) {
-      for (const lf of this.linefills.values()) {
-        if (match(lf.line1_state?.force_overlay)) return true;
-      }
-    }
-    return false;
+    add('line', this.lines.values());
+    add('label', this.labels.values());
+    add('box', this.boxes.values());
+    add('polyline', this.polylines.values());
+    // A linefill goes with its lines
+    if (this.linefills.size) add('linefill', [...this.linefills.values()].map((lf) => lf.line1_state));
+    return panes;
   }
 
   private familyMap(obj: DrawingEventRecord['obj']): Map<number, object> | undefined {
@@ -864,7 +870,7 @@ function isLight(color: string | null | undefined): boolean {
 }
 
 /**
- * Paint every canvas drawing routed to the current pane. Z-order within the
+ * Paint every canvas drawing routed to the pane `paneId`. Z-order within the
  * layer follows TradingView: fills at the bottom, then boxes, lines,
  * polylines, labels on top. Tables are not painted here — main.ts renders
  * them as an HTML layer.
@@ -873,11 +879,11 @@ export function drawDrawings(
   env: MarkerDrawEnv,
   store: DrawingStore,
   xres: XResolver,
+  paneId: string,
   scriptOverlay: boolean,
   labelHits?: LabelHit[]
 ): void {
-  const mine = (fo: boolean | undefined): boolean =>
-    ((fo ?? false) || scriptOverlay) === env.overlay;
+  const mine = (object: PaneRouted | undefined): boolean => homePaneId(object, scriptOverlay) === paneId;
   const { ctx } = env;
   ctx.save();
   ctx.beginPath();
@@ -885,20 +891,20 @@ export function drawDrawings(
   ctx.clip();
   if (!store.hidden.has('linefill')) {
     for (const lf of store.linefills.values()) {
-      if (mine(lf.line1_state?.force_overlay)) drawLinefill(env, xres, lf);
+      if (mine(lf.line1_state)) drawLinefill(env, xres, lf);
     }
   }
   if (!store.hidden.has('box')) {
-    for (const b of store.boxes.values()) if (mine(b.force_overlay)) drawBox(env, xres, b);
+    for (const b of store.boxes.values()) if (mine(b)) drawBox(env, xres, b);
   }
   if (!store.hidden.has('line')) {
-    for (const l of store.lines.values()) if (mine(l.force_overlay)) drawLine(env, xres, l);
+    for (const l of store.lines.values()) if (mine(l)) drawLine(env, xres, l);
   }
   if (!store.hidden.has('polyline')) {
-    for (const p of store.polylines.values()) if (mine(p.force_overlay)) drawPolyline(env, xres, p);
+    for (const p of store.polylines.values()) if (mine(p)) drawPolyline(env, xres, p);
   }
   if (!store.hidden.has('label')) {
-    for (const la of store.labels.values()) if (mine(la.force_overlay)) drawLabel(env, xres, la, labelHits);
+    for (const la of store.labels.values()) if (mine(la)) drawLabel(env, xres, la, labelHits);
   }
   ctx.restore();
 }

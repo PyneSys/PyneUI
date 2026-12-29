@@ -18,9 +18,10 @@ import type { CandleStyleId } from './candleStyle';
 import type { ColorSchemeId } from './colorScheme';
 import type { DrawingRecord } from './drawingRecord';
 import type { PriceScaleId } from './priceScale';
+import type { ScriptStyle, StylePlot } from './scriptStyle';
 
 /** The version of this message contract, sent in `ready`. Raise it on any change. */
-export const CHART_PROTOCOL = 1;
+export const CHART_PROTOCOL = 2;
 
 /** One visual chart marker aggregated from every native source breakpoint on
  * this script that contains the same managed time condition. */
@@ -125,6 +126,10 @@ export type ChartInMessage =
   | { type: 'priceScale'; scale: PriceScaleId }
   /** Persisted direction-color scheme, pushed on the same occasions. */
   | { type: 'colorScheme'; scheme: ColorSchemeId }
+  /** The user's styles by script: a dashboard cell's script id, or '' for the
+   * script of a chart of its own. The full set; it replaces the last one, and
+   * the chart keeps it over a `reset`. */
+  | { type: 'styles'; styles: Record<string, ScriptStyle> }
   | { type: 'end'; bars: number; cancelled: boolean };
 
 export type ChartOutMessage =
@@ -145,5 +150,8 @@ export type ChartOutMessage =
   | { type: 'openLabelLink'; target: string }
   /** Data Window row click: the host owns the clipboard. */
   | { type: 'copyText'; text: string }
+  /** What the settings form's Style tab can offer, by script as in `styles`:
+   * sent when the history is in, and again when it changes. */
+  | { type: 'styleTargets'; targets: Record<string, StylePlot[]> }
   /** A dashboard cell's action (embedded charts only). */
   | { type: 'cell'; action: ChartCellAction };

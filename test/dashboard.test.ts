@@ -146,7 +146,7 @@ test('the composer holds the history until every process is live, then merges it
   assert.equal(start.overlay, false);
   assert.equal(start.scriptTitle, 'fast, slow');
   assert.deepEqual(out[3].keys, ['fast: EMA', 'slow: EMA']);
-  assert.deepEqual(out[2].metas, [{ id: 'fast: EMA', kind: 'plot', title: 'fast: EMA', force_overlay: true }]);
+  assert.deepEqual(out[2].metas, [{ id: 'fast: EMA', kind: 'plot', title: 'fast: EMA', script: 'fast', force_overlay: true }]);
   assert.deepEqual(out[4].d, [row(0, 1, [10, 20], 1000, null), row(MIN, 2, [11, 21], 1001, null)]);
 });
 
@@ -264,7 +264,7 @@ test('colors and drawings wait for their bar', () => {
   c.slot('a', { e: 'bars', d: [row(MIN, 2, [6])] });
   assert.deepEqual(out.map((ev) => ev.e), ['bars', 'colors', 'drawings']);
   assert.deepEqual(out[1].d, [[MIN, { 'a: x': '#ff0000ff' }]]);
-  assert.deepEqual(out[2].d, [{ i: 1, op: 'create', obj: 'label', id: 3, s: { id: 3, x: 1, y: 2 } }]);
+  assert.deepEqual(out[2].d, [{ i: 1, op: 'create', obj: 'label', id: 3, s: { id: 3, x: 1, y: 2, pane: 'a' } }]);
 });
 
 test('a slot whose history started a bar later is moved onto the base bar indexes', () => {
@@ -308,6 +308,10 @@ test('an overlay script draws on the price pane, another one on its own', () => 
     .map(({ s }) => (obj === 'line' ? s : s.line1_state).force_overlay);
   assert.deepEqual(onPrice('line'), [true, undefined]);
   assert.deepEqual(onPrice('linefill'), [true, undefined]);
+  const paneOf = (obj: string) => drawn.filter((rec) => rec.obj === obj)
+    .map(({ s }) => (obj === 'line' ? s : s.line1_state).pane);
+  assert.deepEqual(paneOf('line'), [undefined, 'own']);
+  assert.deepEqual(paneOf('linefill'), [undefined, 'own']);
   // The forming bar's too
   for (const id of ['over', 'own']) {
     c.slot(id, { e: 'tick', ran: true, d: row(MIN, 2),
@@ -316,6 +320,25 @@ test('an overlay script draws on the price pane, another one on its own', () => 
   c.base({ e: 'tick', ran: true, d: row(MIN, 2) });
   fire(TICK);
   assert.deepEqual(out.pop().drawings.map((rec: any) => rec.s.force_overlay), [true, undefined]);
+});
+
+test('every script that is not an overlay gets a pane of its own, in the order of the slots', () => {
+  const { c, out } = composer(['macd', 'ema', 'rsi']);
+  c.base(START());
+  c.base({ e: 'bars', d: [row(0, 1)] });
+  c.base({ e: 'live' });
+  for (const id of ['rsi', 'macd', 'ema']) {
+    c.slot(id, START({ overlay: id === 'ema' }));
+    c.slot(id, { e: 'plotMeta', metas: [{ id: 'x', kind: 'plot' }, { id: 'h', kind: 'hline', price: 0 }] });
+    c.slot(id, { e: 'live' });
+  }
+  assert.deepEqual(out[0].panes, ['macd', 'rsi']);
+  const metas = out.filter((ev) => ev.e === 'plotMeta').flatMap((ev) => ev.metas);
+  assert.deepEqual(metas.map((meta: any) => [meta.id, meta.pane, meta.force_overlay]), [
+    ['macd: x', 'macd', undefined], ['macd: h', 'macd', undefined],
+    ['ema: x', undefined, true], ['ema: h', undefined, true],
+    ['rsi: x', 'rsi', undefined], ['rsi: h', 'rsi', undefined],
+  ]);
 });
 
 test('a tick merges the base candle with the slots ticks of the same bar', () => {
@@ -345,7 +368,7 @@ test('the ticks of a still forming last history bar go out until its live close'
   fire(TICK);
   assert.deepEqual(out.pop(), {
     e: 'tick', ran: true, d: row(0, 1.5, [7]), colors: {},
-    drawings: [{ i: 0, op: 'update', obj: 'table', id: 1, s: { id: 1, cells: [] } }],
+    drawings: [{ i: 0, op: 'update', obj: 'table', id: 1, s: { id: 1, cells: [], pane: 'a' } }],
   });
   // Its live close ends them: a slot's late tick of the same bar is dropped
   c.base({ e: 'bars', d: [row(0, 1.6)] });

@@ -1,5 +1,6 @@
 /**
- * The inputs form of a script: its `input.*` values and a strategy's properties.
+ * The settings form of a script: its `input.*` values, a strategy's properties
+ * and the style of its plots.
  *
  * @module inputs
  */
@@ -14,4 +15,5 @@ export {
   type InputsTab,
   type PropertyState,
 } from './messages';
+export { changedStyle, type PlotStyle, type ScriptStyle, type StyleColor, type StylePlot } from '../chart/scriptStyle';
 export { SOURCES, choicesOf, isReadOnly, typedValue } from './values';

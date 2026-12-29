@@ -2,8 +2,9 @@
  * The inputs form: a script's `InputSpec` list as a grouped form (int/float/price
  * -> number with a stepper, bool -> checkbox, options/enum/source -> select,
  * color -> picker and hex text, time -> date and time in UTC, the rest -> text).
- * A strategy gets a second, TradingView-style Properties tab, where every field
- * shows whether it overrides the script's own declaration.
+ * A strategy gets a TradingView-style Properties tab, where every field shows
+ * whether it overrides the script's own declaration, and a script whose chart
+ * reported its plots a Style tab (see `styleTab.ts`).
  *
  * The form posts the edited values to its host on Save, or after every edit when
  * the host offers that and the user keeps it on; what the host does with them
@@ -20,7 +21,9 @@ import {
   type InputValue,
   type PropertyState,
 } from './messages';
+import { changedStyle, type StylePlot } from '../chart/scriptStyle';
 import { installInputsStyle } from './style';
+import { createStyleTab } from './styleTab';
 import {
   choicesOf,
   fieldToTime,
@@ -59,7 +62,7 @@ export interface InputsForm {
 }
 
 /** What a save posts */
-type SavedValues = Pick<Extract<InputsOutMessage, { type: 'save' }>, 'values' | 'properties'>;
+type SavedValues = Pick<Extract<InputsOutMessage, { type: 'save' }>, 'values' | 'properties' | 'style'>;
 
 interface PropertyOption {
   value: string;
@@ -308,11 +311,12 @@ export function mountInputsForm(
   tabsEl.hidden = true;
   const tabInputsBtn = el(doc, 'button', undefined, 'Inputs');
   const tabPropertiesBtn = el(doc, 'button', undefined, 'Properties');
-  for (const tab of [tabInputsBtn, tabPropertiesBtn]) {
+  const tabStyleBtn = el(doc, 'button', undefined, 'Style');
+  for (const tab of [tabInputsBtn, tabPropertiesBtn, tabStyleBtn]) {
     tab.type = 'button';
     tab.setAttribute('role', 'tab');
   }
-  tabsEl.append(tabInputsBtn, tabPropertiesBtn);
+  tabsEl.append(tabInputsBtn, tabPropertiesBtn, tabStyleBtn);
   const statusEl = el(doc, 'div', 'pi-status');
   statusEl.setAttribute('role', 'status');
   statusEl.hidden = true;
@@ -328,20 +332,27 @@ export function mountInputsForm(
   const propertiesPaneEl = el(doc, 'div');
   propertiesPaneEl.setAttribute('role', 'tabpanel');
   propertiesPaneEl.hidden = true;
-  root.append(top, warningEl, inputsPaneEl, propertiesPaneEl);
+  const styleTab = createStyleTab(doc, idPrefix, (whole) => edited(whole));
+  styleTab.element.hidden = true;
+  root.append(top, warningEl, inputsPaneEl, propertiesPaneEl, styleTab.element);
   container.appendChild(root);
 
   let specs: InputSpec[] = [];
   const values = new Map<string, InputValue>();
   let properties: Record<string, PropertyState> | null = null;
   const propValues = new Map<string, InputValue>();
+  let stylePlots: StylePlot[] | null = null;
   let activeTab: InputsTab = 'inputs';
   let flashTimer: ReturnType<typeof setTimeout> | undefined;
   let autoTimer: ReturnType<typeof setTimeout> | undefined;
-  // What the fields were drawn from, the values the host sent last, and the ones drawn or saved last
+  // What the fields were drawn from, the values the host sent last, and the ones drawn or saved last;
+  // the Style tab has its own, as new plots arrive while the user edits the inputs
   let drawnFields = '';
   let hostValues = '';
   let settledValues = '';
+  let drawnPlots = '';
+  let hostStyle = '';
+  let settledStyle = '';
 
   const stopListening = host.onMessage((msg) => {
     if (msg.type === 'data') {
@@ -391,6 +402,8 @@ export function mountInputsForm(
   function save(): void {
     const out = collect();
     settledValues = JSON.stringify(out);
+    if (stylePlots) out.style = styleTab.value();
+    settledStyle = JSON.stringify(out.style ?? {});
     host.post({ type: 'save', ...out });
   }
 
@@ -398,7 +411,8 @@ export function mountInputsForm(
   function autoSave(): void {
     clearTimeout(autoTimer);
     autoTimer = undefined;
-    if (JSON.stringify(collect()) !== settledValues) save();
+    const styled = stylePlots !== null && JSON.stringify(styleTab.value()) !== settledStyle;
+    if (styled || JSON.stringify(collect()) !== settledValues) save();
   }
 
   /** The user changed a value: a whole one, or one still being typed, stepped or picked */
@@ -420,7 +434,7 @@ export function mountInputsForm(
 
   /** The Save button gives way to the automatic save; neither shows for a script without settings */
   function showActions(): void {
-    const editable = specs.length > 0 || propValues.size > 0;
+    const editable = specs.length > 0 || propValues.size > 0 || stylePlots !== null;
     autoEl.hidden = !auto || !editable;
     saveBtn.hidden = autoOn || !editable;
   }
@@ -429,6 +443,11 @@ export function mountInputsForm(
     if (activeTab === 'properties') {
       for (const key of propValues.keys()) revertProperty(key);
       renderProperties();
+      edited(true);
+      return;
+    }
+    if (activeTab === 'style') {
+      styleTab.reset();
       edited(true);
       return;
     }
@@ -442,10 +461,13 @@ export function mountInputsForm(
 
   tabInputsBtn.addEventListener('click', () => showTab('inputs'));
   tabPropertiesBtn.addEventListener('click', () => showTab('properties'));
+  tabStyleBtn.addEventListener('click', () => showTab('style'));
 
   function render(payload: InputsPayload): void {
     specs = payload.inputs;
     properties = payload.properties ?? null;
+    stylePlots = payload.style?.plots ?? null;
+    const sentStyle = payload.style?.value ?? {};
     titleEl.textContent = payload.script;
     titleEl.title = payload.script;
     warningEl.hidden = !payload.warning;
@@ -466,41 +488,62 @@ export function mountInputsForm(
     const fields = JSON.stringify([specs, properties && shownPropertyKeys().map((key) => [key, properties?.[key]?.default])]);
     const sentValues = JSON.stringify(collect(sent, sentProps));
     // The host repeats itself or confirms a save: the fields stay, with the focus and what was typed since
-    const known = fields === drawnFields && [hostValues, settledValues].includes(sentValues);
+    const knownValues = fields === drawnFields && [hostValues, settledValues].includes(sentValues);
     hostValues = sentValues;
-    if (known) {
+    const plots = JSON.stringify(stylePlots);
+    const newStyle = JSON.stringify(changedStyle(stylePlots ?? [], sentStyle));
+    const knownStyle = plots === drawnPlots && [hostStyle, settledStyle].includes(newStyle);
+    if (!knownStyle) {
+      // New plots under a style not saved yet: the user's edits stay
+      const unsaved = knownValues && drawnPlots !== 'null' && JSON.stringify(styleTab.value()) !== settledStyle;
+      const shown = unsaved && [hostStyle, settledStyle].includes(newStyle) ? styleTab.value() : sentStyle;
+      drawnPlots = plots;
+      settledStyle = newStyle;
+      styleTab.show(stylePlots ?? [], shown);
+    }
+    hostStyle = newStyle;
+    if (knownValues && knownStyle) {
       if (payload.tab) showTab(payload.tab);
       return;
     }
 
-    clearTimeout(autoTimer);
-    autoTimer = undefined;
-    drawnFields = fields;
-    settledValues = sentValues;
-    values.clear();
-    for (const [name, value] of sent) values.set(name, value);
-    propValues.clear();
-    for (const [key, value] of sentProps) propValues.set(key, value);
-    statusEl.hidden = true;
-
-    emptyEl.hidden = specs.length > 0;
-    tabsEl.hidden = !properties;
+    if (!knownValues) {
+      clearTimeout(autoTimer);
+      autoTimer = undefined;
+      drawnFields = fields;
+      settledValues = sentValues;
+      values.clear();
+      for (const [name, value] of sent) values.set(name, value);
+      propValues.clear();
+      for (const [key, value] of sentProps) propValues.set(key, value);
+      statusEl.hidden = true;
+      emptyEl.hidden = specs.length > 0;
+      renderFields();
+      renderProperties();
+    }
+    tabsEl.hidden = !properties && !stylePlots;
+    tabPropertiesBtn.hidden = !properties;
+    tabStyleBtn.hidden = !stylePlots;
     showActions();
-    renderFields();
-    renderProperties();
     // A payload that names no tab keeps the one open, as after a save
-    const onProperties = payload.tab ? payload.tab === 'properties' : activeTab === 'properties' || specs.length === 0;
-    showTab(properties && onProperties ? 'properties' : 'inputs');
+    const kept = activeTab === 'inputs' && specs.length === 0 ? (properties ? 'properties' : 'style') : activeTab;
+    showTab(payload.tab ?? kept);
   }
 
   function showTab(tab: InputsTab): void {
-    activeTab = properties ? tab : 'inputs';
-    const onProperties = activeTab === 'properties';
-    tabInputsBtn.setAttribute('aria-selected', String(!onProperties));
-    tabPropertiesBtn.setAttribute('aria-selected', String(onProperties));
-    inputsPaneEl.hidden = onProperties;
-    propertiesPaneEl.hidden = !onProperties;
-    resetBtn.hidden = onProperties ? propValues.size === 0 : specs.length === 0;
+    const shown = tab === 'properties' ? properties : tab === 'style' ? stylePlots : null;
+    activeTab = shown ? tab : 'inputs';
+    const tabs = [
+      ['inputs', tabInputsBtn, inputsPaneEl, specs.length],
+      ['properties', tabPropertiesBtn, propertiesPaneEl, propValues.size],
+      ['style', tabStyleBtn, styleTab.element, stylePlots?.length ?? 0],
+    ] as const;
+    for (const [name, button, pane, settings] of tabs) {
+      const active = name === activeTab;
+      button.setAttribute('aria-selected', String(active));
+      pane.hidden = !active;
+      if (active) resetBtn.hidden = settings === 0;
+    }
     hideTip();
   }
 

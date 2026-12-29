@@ -12,7 +12,8 @@
  *   (drawings, trades) are moved onto the base's when its history started on
  *   another bar;
  * - an overlay script's metas and drawings get `force_overlay`, as the merged
- *   start has one `overlay` flag for all;
+ *   start has one `overlay` flag for all; every other script's name the script's
+ *   own pane, and the start lists those panes in the order of the slots;
  * - a strategy slot gives the equity columns, the trades and the stats.
  *
  * The history is held back until the base and every slot are live, then sent
@@ -245,6 +246,7 @@ export class ChartComposer {
       scriptShortTitle: scripts.map((s) => s.id).join(', '),
       scriptType: strategy ? 'strategy' : 'indicator',
       overlay: false,
+      panes: scripts.filter((s) => !s.start?.overlay).map((s) => s.id),
       initialCapital: strategy?.initialCapital,
       dataOnly: scripts.length === 0 ? true : undefined,
       live: base.live && { ...base.live, historyTrades: strategy?.live?.historyTrades ?? false },
@@ -311,12 +313,13 @@ export class ChartComposer {
   }
 
   private meta(slot: SlotState, meta: PlotMetaRecord): PlotMetaRecord {
-    const out: PlotMetaRecord = { ...meta, id: `${slot.id}: ${meta.id}` };
+    const out: PlotMetaRecord = { ...meta, id: `${slot.id}: ${meta.id}`, script: slot.id };
     if (meta.title !== undefined) out.title = this.prefixed(slot, meta.title);
     for (const ref of ['plot1', 'plot2', 'hline1', 'hline2'] as const) {
       if (typeof meta[ref] === 'string') out[ref] = this.prefixed(slot, meta[ref]);
     }
     if (slot.start?.overlay) out.force_overlay = true;
+    else out.pane = slot.id;
     return out;
   }
 
@@ -337,12 +340,13 @@ export class ChartComposer {
     return out;
   }
 
-  /** A drawing's state with its id unique across slots, on the price pane if
-   * its script is, and its bar-index x coordinates on the base's bar indexes. */
+  /** A drawing's state with its id unique across slots, on the pane of
+   * its script, and its bar-index x coordinates on the base's bar indexes. */
   private drawingState(slot: SlotState, s: Record<string, unknown>): Record<string, unknown> {
     const out: Record<string, unknown> = { ...s };
     if (typeof s.id === 'number') out.id = this.drawingId(slot, s.id);
     if (slot.start?.overlay) out.force_overlay = true;
+    else out.pane = slot.id;
     for (const nested of ['line1_state', 'line2_state']) {
       const line = s[nested];
       if (line && typeof line === 'object') {

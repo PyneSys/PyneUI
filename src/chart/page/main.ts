@@ -4,11 +4,12 @@
  * Data flow: bar rows accumulate in `allBars`; a throttled tick calls
  * `chart.resetData()`, whose data loader serves the full array (v10 has no
  * push API — the loader model IS the API). A live chart switches to the
- * loader's bar subscription once its history is in (see "Live chart"). Plots are grouped into two
- * dynamic indicators (candle pane vs a separate pane); each plot renders
- * with its pynecore PlotMeta (color/linewidth/style/force_overlay, per-bar
- * dynamic colors via ColorTrack — see plotStyles.ts), falling back to the
- * legacy palette-by-index lines when no meta arrives (pynecore < 6.6).
+ * loader's bar subscription once its history is in (see "Live chart"). Plots are grouped into one
+ * dynamic indicator per pane (the candle pane and the scripts' own panes, see
+ * panes.ts); each plot renders with its pynecore PlotMeta (color/linewidth/
+ * style/force_overlay, per-bar dynamic colors via ColorTrack — see
+ * plotStyles.ts), falling back to the legacy palette-by-index lines when no
+ * meta arrives (pynecore < 6.6).
  * Strategy performance is rendered as a full-run equity curve in its own
  * bottom-panel tab; trades become TradingView-style, background-free markers
  * at run end, painted by a figure-less indicator (see tradeMarkers.ts).
@@ -24,6 +25,7 @@ import {
   type Chart,
   type KLineData,
   type DeepPartial,
+  type PaneOptions,
   type Period,
   type Styles,
   type VisibleRange,
@@ -34,6 +36,7 @@ import type {
   DrawingFamily,
   EquityExcursions,
   FeedStatusEvent,
+  ColorEnc,
   PlotMetaRecord,
   RobustnessReport,
   StartEvent,
@@ -64,6 +67,7 @@ import {
   type ChartDebugPosition,
 } from '../messages';
 import { DEFAULT_PRICE_SCALE, PRICE_SCALE_OPTIONS, type PriceScaleId } from '../priceScale';
+import type { PlotStyle, ScriptStyle, StylePlot } from '../scriptStyle';
 import { ColorTrack } from './colorTrack';
 import {
   DataWindowView,
@@ -95,6 +99,7 @@ import {
 import { LabelTooltip } from './labelTooltip';
 import { barLegend, barRange } from './missingPrices';
 import { createBarTimeFormatter, isDayPeriod, tradingDayMoment } from './barTime';
+import { HLINE_DEFAULT, assignListColors, fillListColor, recolor, styledMeta, stylePlot } from './styles';
 import { TailCalc, datumReach, formatCountdown, msToPeriodEnd, periodMs } from './liveSeries';
 import { initToolbarOverflow, toolbarAnchor } from './toolbarOverflow';
 import { DrawingTools } from './drawingTools';
@@ -122,21 +127,29 @@ import {
   drawPlotCandles,
   drawSteplines,
   drawTrackprices,
-  displayIn,
-  paneFor,
-  panePrecision,
-  statusOnlyPane,
+  plotColor,
   type ArrowItem,
   type CandleItem,
   type FillItem,
   type FillSource,
   type MarkerDrawEnv,
   type MarkerItem,
-  type PaneTarget,
   type PlotDatum,
   type PlotDrawItem,
   type PlotFigureSpec,
 } from './plotStyles';
+import {
+  PRICE_PANE_ID,
+  VOLUME_PANE_ID,
+  displayIn,
+  fillPaneId,
+  homePaneId,
+  paneHeights,
+  panePrecision,
+  plotPaneId,
+  scriptPaneId,
+  statusPaneId,
+} from './panes';
 import {
   buildTradeMarkerIndex,
   drawTradeMarkers,
@@ -358,21 +371,18 @@ registerOverlay<BreakpointOverlayData>({
   },
 });
 
-const PLOT_COLORS = [
-  '#2962ff',
-  '#ff6d00',
-  '#d500f9',
-  '#00bfa5',
-  '#ffd600',
-  '#f50057',
-  '#00b8d4',
-  '#76ff03',
-];
-
 interface PyneBar extends KLineData {
   plots: (number | null)[];
   equity?: number | null;
   excursions?: EquityExcursions | null;
+}
+
+/** The indicators stacked on one pane, by what they paint. */
+interface PaneLayers {
+  plots?: string;
+  markers?: string;
+  background?: string;
+  drawings?: string;
 }
 
 interface RunState {
@@ -383,6 +393,9 @@ interface RunState {
   /** Plot style metadata by plot id (== plot key for kind 'plot'); upserted —
    * a repeated id is an update (a plot turning dynamic re-emits its meta). */
   plotMeta: Map<string, PlotMetaRecord>;
+  /** The metas as the scripts sent them; `plotMeta` holds what is drawn, with
+   * the colors of the list and the user's styles applied (see `applyStyles`). */
+  sentMeta: Map<string, PlotMetaRecord>;
   /** Per-bar dynamic color reconstruction from the sparse `colors` deltas. */
   colorTrack: ColorTrack;
   /** Bar timestamp (ms) -> index into `bars`, for joining color deltas to bars. */
@@ -408,21 +421,18 @@ interface RunState {
   /** A meta arrived/changed: plot indicators need a rebuild on the next tick. */
   metaDirty: boolean;
   ended: boolean;
-  /** plot index -> pane target, kept in sync with the metas */
-  plotPane: Map<number, PaneTarget>;
+  /** plot index -> pane id, undefined while it is not drawn; kept in sync with
+   * the metas */
+  plotPane: Map<number, string | undefined>;
   /** Plot ids toggled off from the legend (webview-local, per-plot show/hide);
-   * a hidden plot is routed to the 'hidden' pane and dropped from every layer,
-   * without re-running the script. Points at the chart-wide `hiddenPlots` set,
-   * so the choice survives a re-run. */
+   * a hidden plot gets no pane and is dropped from every layer, without
+   * re-running the script. Points at the chart-wide `hiddenPlots` set, so the choice
+   * survives a re-run. */
   hidden: Set<string>;
-  overlayIndicatorId?: string;
-  paneIndicatorId?: string;
-  overlayMarkersIndicatorId?: string;
-  paneMarkersIndicatorId?: string;
-  overlayBgIndicatorId?: string;
-  paneBgIndicatorId?: string;
-  overlayDrawIndicatorId?: string;
-  paneDrawIndicatorId?: string;
+  /** The indicators drawn on each pane, by pane id. */
+  layers: Map<string, PaneLayers>;
+  /** The panes below the price and the heights they were last given. */
+  paneHeights: Map<string, number>;
   /** Bar index -> trade glyphs, rebuilt whenever trades/bars grow. */
   tradeMarkers?: TradeMarkerIndex;
   /** [tradesVersion, bars.length, tickTradesVersion, barBase] the index above was built from. */
@@ -503,6 +513,21 @@ const COMPACT_LEGEND_WIDTH = 720;
 const hiddenPlots = new Set<string>();
 const hiddenDrawings = new Set<DrawingFamily>();
 let tradeMarkersVisible = true;
+
+/** The colors of the list by plot id; chart-wide, so a plot keeps its color when
+ * another script joins or leaves. */
+const listColors = new Map<string, string>();
+/** Those of the run before: the assignment starts from them until the history is
+ * in, as a plot's own colors may still arrive. */
+let keptListColors: ReadonlyMap<string, string> = new Map();
+/** The user's styles by script, as the host sent them last. */
+let scriptStyles: Record<string, ScriptStyle> = {};
+/** The `styleTargets` posted last. */
+let postedTargets = '';
+
+/** The heights the user dragged panes to, by pane id; chart-wide too, so a
+ * re-run keeps them. */
+const draggedPanes = new Map<string, number>();
 
 /** Mirrors `RunState.showVolume` across runs (see `hiddenPlots`). */
 let volumeVisible = false;
@@ -679,7 +704,7 @@ function legendStyles(): DeepPartial<Styles> {
 }
 
 function refreshLegendLayout(st: RunState): void {
-  const width = st.chart.getSize('candle_pane', 'main')?.width ?? container.clientWidth;
+  const width = st.chart.getSize(PRICE_PANE_ID, 'main')?.width ?? container.clientWidth;
   const compact = width < COMPACT_LEGEND_WIDTH;
   if (compact === compactLegend) return;
   compactLegend = compact;
@@ -942,7 +967,7 @@ function captureView(prev: RunState, next: StartEvent): ViewAnchor | undefined {
 /** X pixel of a bar on the shared (candle-pane) x-axis; undefined before the
  * pane is laid out. */
 function barX(chart: Chart, dataIndex: number): number | undefined {
-  const point = chart.convertToPixel({ dataIndex }, { paneId: 'candle_pane' });
+  const point = chart.convertToPixel({ dataIndex }, { paneId: PRICE_PANE_ID });
   const x = Array.isArray(point) ? point[0]?.x : point.x;
   return typeof x === 'number' && Number.isFinite(x) ? x : undefined;
 }
@@ -1094,6 +1119,8 @@ function unfreezeAfterPaint(): void {
 function startRun(start: StartEvent): void {
   labelTooltip?.reset();
   closeTradeDetails();
+  postedTargets = '';
+  keptListColors = new Map(listColors);
   syncScriptLegend(start);
   selectedTradeIndex = undefined;
   performanceCrosshair?.reset();
@@ -1146,6 +1173,7 @@ function startRun(start: StartEvent): void {
     bars: [],
     plotKeys: [],
     plotMeta: new Map(),
+    sentMeta: new Map(),
     colorTrack: new ColorTrack(),
     tsToIndex: new Map(),
     barBase: 0,
@@ -1162,6 +1190,8 @@ function startRun(start: StartEvent): void {
     metaDirty: false,
     ended: false,
     plotPane: new Map(),
+    layers: new Map(),
+    paneHeights: new Map(),
     hidden: hiddenPlots,
     showVolume: false,
     breakpointOverlays: new Map(),
@@ -1213,6 +1243,12 @@ function startRun(start: StartEvent): void {
     updateRealtimeButton(data as VisibleRange)
   );
   chart.subscribeAction('onPaneDrag', () => {
+    for (const [id, height] of st.paneHeights) {
+      const now = paneOptions(st, id)?.height;
+      if (now === undefined || now === height) continue;
+      draggedPanes.set(id, now);
+      st.paneHeights.set(id, now);
+    }
     requestAnimationFrame(() => {
       if (state?.chart === chart && !isFrozen()) renderDrawingTables(state);
     });
@@ -1235,7 +1271,7 @@ function syncDebugPosition(st: RunState): void {
   if (!debugPosition) return;
   const id = st.chart.createOverlay({
     name: DEBUG_OVERLAY_NAME,
-    paneId: 'candle_pane',
+    paneId: PRICE_PANE_ID,
     points: [{ timestamp: debugPosition.timestamp, dataIndex: debugPosition.barIndex }],
     extendData: debugPosition,
     lock: true,
@@ -1260,7 +1296,7 @@ function syncBreakpointOverlays(st: RunState): void {
     if (dataIndex === undefined || !bar) continue;
     const id = st.chart.createOverlay({
       name: BREAKPOINT_OVERLAY_NAME,
-      paneId: 'candle_pane',
+      paneId: PRICE_PANE_ID,
       points: [{ timestamp: target.timestamp, dataIndex, value: bar.high }],
       extendData: target,
       lock: true,
@@ -1304,7 +1340,7 @@ function updateRealtimeButton(range?: VisibleRange): void {
   toRealtimeEl.hidden = !show;
   if (show && state) {
     // Sit just left of the price axis (its width grows with the price digits).
-    const yAxis = state.chart.getSize('candle_pane', 'yAxis');
+    const yAxis = state.chart.getSize(PRICE_PANE_ID, 'yAxis');
     toRealtimeEl.style.right = `${Math.round((yAxis?.width ?? 60) + 8)}px`;
   }
 }
@@ -1322,11 +1358,44 @@ function applyVolume(st: RunState, on: boolean): void {
   st.showVolume = on;
   volumeVisible = on;
   if (on && st.volumeIndicatorId === undefined) {
-    st.volumeIndicatorId = st.chart.createIndicator({ name: 'VOL', calcParams: [] }) ?? undefined;
+    st.volumeIndicatorId = st.chart.createIndicator({ name: 'VOL', calcParams: [], paneId: VOLUME_PANE_ID }) ?? undefined;
   } else if (!on && st.volumeIndicatorId !== undefined) {
     st.chart.removeIndicator({ id: st.volumeIndicatorId });
     st.volumeIndicatorId = undefined;
   }
+  layoutPanes(st);
+}
+
+function paneOptions(st: RunState, id: string): PaneOptions | undefined {
+  return (st.chart.getPaneOptions(id) as PaneOptions | null) ?? undefined;
+}
+
+/**
+ * Order and size the panes below the price: volume first, then the scripts' in
+ * the order of the merged start. Several scripts share a low chart with the
+ * price (see `paneHeights`); one script's pane has a fixed height.
+ */
+function layoutPanes(st: RunState): void {
+  const names = st.start.panes ?? [];
+  const ids = [...st.layers.keys()].filter((id) => id !== PRICE_PANE_ID);
+  if (st.volumeIndicatorId !== undefined) ids.unshift(VOLUME_PANE_ID);
+  const xAxis = st.chart.getSize('x_axis_pane')?.height ?? 0;
+  const separators = ids.length * st.chart.getStyles().separator.size;
+  const heights = paneHeights(ids, draggedPanes, container.clientHeight - xAxis - separators, names.length > 1);
+  let changed = heights.size !== st.paneHeights.size || ids.some((id) => !st.paneHeights.has(id));
+  for (const [id, height] of heights) {
+    const options = paneOptions(st, id);
+    const order = names.findIndex((name) => scriptPaneId(name) === id) + 1;
+    if (!options || (options.height === height && options.order === order)) continue;
+    st.chart.setPaneOptions({ id, height, order });
+    changed = true;
+  }
+  st.paneHeights = heights;
+  if (!changed) return;
+  // The chart lays its panes out in a microtask; the tables follow them
+  requestAnimationFrame(() => {
+    if (state === st && !isFrozen()) renderDrawingTables(st);
+  });
 }
 
 /** plotcandle/plotbar store four value columns named after the base plot. */
@@ -1346,9 +1415,90 @@ function metaForKey(st: RunState, key: string): PlotMetaRecord | undefined {
   return undefined;
 }
 
+/** The user's style of a plot; the host keys it by the plot's id in its script. */
+function plotStyleOf(meta: PlotMetaRecord, styles = scriptStyles): PlotStyle | undefined {
+  const id = meta.script === undefined ? meta.id : meta.id.slice(meta.script.length + 2);
+  return styles[meta.script ?? '']?.plots?.[id];
+}
+
+/** The color of the list a plot takes, or a fill follows. */
+function listColorOf(st: RunState, meta: PlotMetaRecord): string | undefined {
+  return meta.kind === 'fill' ? fillListColor(meta, st.sentMeta, listColors) : listColors.get(meta.id);
+}
+
+/** Derive the drawn metas from the sent ones. */
+function applyStyles(st: RunState): void {
+  const { overlay } = st.start;
+  if (!st.live && !st.ended) {
+    listColors.clear();
+    for (const [id, color] of keptListColors) listColors.set(id, color);
+  }
+  assignListColors(
+    st.sentMeta.values(),
+    (meta) => plotPaneId(meta, overlay) ?? statusPaneId(meta, overlay),
+    listColors,
+    (id) => st.colorTrack.seen(id)
+  );
+  const recolors = new Map<string, (enc: ColorEnc) => ColorEnc>();
+  st.plotMeta.clear();
+  for (const meta of st.sentMeta.values()) {
+    const style = plotStyleOf(meta);
+    const listColor = listColorOf(st, meta);
+    st.plotMeta.set(meta.id, styledMeta(meta, listColor, scriptStyles[meta.script ?? ''], style));
+    const change = meta.dynamic ? recolor(meta, listColor, style?.colors) : undefined;
+    if (change) recolors.set(meta.id, change);
+  }
+  st.colorTrack.setRecolors(recolors);
+}
+
+/** Take the host's styles. A plot is shown or hidden only when its visibility
+ * changed there: the Layers menu keeps what the user switched in it. */
+function setStyles(styles: Record<string, ScriptStyle>): void {
+  const before = scriptStyles;
+  scriptStyles = styles;
+  const visible = (from: Record<string, ScriptStyle>, script: string, id: string): boolean =>
+    from[script]?.plots?.[id]?.visible !== false;
+  for (const script of new Set([...Object.keys(before), ...Object.keys(styles)])) {
+    const ids = new Set([...Object.keys(before[script]?.plots ?? {}), ...Object.keys(styles[script]?.plots ?? {})]);
+    for (const id of ids) {
+      const show = visible(styles, script, id);
+      if (show === visible(before, script, id)) continue;
+      const plot = script ? `${script}: ${id}` : id;
+      if (show) hiddenPlots.delete(plot);
+      else hiddenPlots.add(plot);
+    }
+  }
+  const st = state;
+  if (!st) return;
+  applyStyles(st);
+  if (!st.live && !st.ended) {
+    st.metaDirty = true;
+    st.dirty = true;
+    return;
+  }
+  applyVisibility(st);
+  renderPlotList(st);
+  refreshDataWindow();
+  st.chart.setStyles({});
+}
+
+/** Tell the host what the Style tab can offer, once the history is in. */
+function postStyleTargets(st: RunState): void {
+  if (!st.live && !st.ended) return;
+  const targets: Record<string, StylePlot[]> = {};
+  for (const meta of st.sentMeta.values()) {
+    const plot = stylePlot(meta, listColorOf(st, meta), st.colorTrack.seen(meta.id));
+    if (plot) (targets[meta.script ?? ''] ??= []).push(plot);
+  }
+  const text = JSON.stringify(targets);
+  if (text === postedTargets) return;
+  postedTargets = text;
+  host.post({ type: 'styleTargets', targets });
+}
+
 /**
- * Assign plots to the candle pane (overlay), a separate pane, or hide them,
- * honoring each plot's meta (`force_overlay`, `display`, renderable kind)
+ * Assign plots to the candle pane (overlay), their script's own pane, or hide
+ * them, honoring each plot's meta (`force_overlay`, `display`, renderable kind)
  * with the script-level `overlay=` as the base. Keys without a meta
  * (pynecore < 6.6) keep the legacy script-flag behavior.
  */
@@ -1357,8 +1507,8 @@ function assignPlotPanes(st: RunState): boolean {
   for (let i = 0; i < st.plotKeys.length; i++) {
     const meta = metaForKey(st, st.plotKeys[i]);
     const id = meta?.id ?? st.plotKeys[i];
-    const target = st.hidden.has(id) ? 'hidden' : paneFor(meta, st.start.overlay);
-    if (st.plotPane.get(i) !== target) {
+    const target = st.hidden.has(id) ? undefined : plotPaneId(meta, st.start.overlay);
+    if (!st.plotPane.has(i) || st.plotPane.get(i) !== target) {
       st.plotPane.set(i, target);
       changed = true;
     }
@@ -1379,11 +1529,6 @@ function colorKey(index: number): string {
 function statusKey(index: number): string {
   return `s${index}`;
 }
-
-/** Fixed pane id for the separate plots pane, so the marker layer can be
- * stacked onto the same pane (an unknown paneId makes KLineChart create the
- * pane on demand). */
-const PLOTS_PANE_ID = 'pyne_plots_pane';
 
 /** Adapt an indicator draw-callback's params to a MarkerDrawEnv. */
 interface IndicatorDrawParams {
@@ -1413,23 +1558,99 @@ function drawEnv(st: RunState, params: IndicatorDrawParams, overlay: boolean): M
   };
 }
 
+/**
+ * Put `definition` on a pane as its `layer`, in place of the one before; without
+ * one the layer goes. The new indicator comes first: KLineChart removes a pane
+ * with its last indicator, and its height and y-axis zoom with it. Every layer
+ * stacks: created without stacking, it would remove the pane's other ones.
+ */
+function setPaneLayer(
+  st: RunState,
+  paneId: string,
+  layer: keyof PaneLayers,
+  definition: { name: string } | undefined,
+  zLevel: number
+): void {
+  const layers = st.layers.get(paneId) ?? {};
+  const before = layers[layer];
+  delete layers[layer];
+  if (definition) {
+    registerIndicator(definition as never);
+    const id = st.chart.createIndicator({ name: definition.name, paneId, zLevel }, true);
+    if (id) layers[layer] = id;
+  }
+  if (before) st.chart.removeIndicator({ id: before });
+  if (Object.keys(layers).length) st.layers.set(paneId, layers);
+  else st.layers.delete(paneId);
+}
+
+/** The script a merged stream's own pane belongs to: its name, as the pane's
+ * status line starts with it, and the prefix its plots carry. */
+function paneScript(st: RunState, paneId: string): { name: string; prefix: string } | undefined {
+  const id = st.start.panes?.find((pane) => scriptPaneId(pane) === paneId);
+  if (id === undefined) return undefined;
+  const label = currentCell()?.scripts.find((script) => script.id === id)?.label;
+  return { name: label ?? id, prefix: `${id}: ` };
+}
+
+/** What the plot layers of one pane draw. */
+interface PanePlots {
+  indices: number[];
+  /** Plots shown in the status line only. */
+  status: number[];
+  hlines: PlotMetaRecord[];
+  backgrounds: PlotMetaRecord[];
+  fills: FillItem[];
+}
+
 function rebuildPlotIndicators(st: RunState): void {
-  const overlayIdx = [...st.plotPane.entries()].filter(([, p]) => p === 'overlay').map(([i]) => i);
-  const paneIdx = [...st.plotPane.entries()].filter(([, p]) => p === 'pane').map(([i]) => i);
-  // hlines carry no per-bar data, so they live outside plotKeys; route them
-  // by the same pane rules (no force_overlay -> the script pane), ordered by
-  // id for a stable figure layout.
-  const hlines = [...st.plotMeta.values()]
-    .filter((m) => m.kind === 'hline' && !st.hidden.has(m.id))
-    .sort((a, b) => a.id.localeCompare(b.id));
-  const overlayHlines = hlines.filter((m) => paneFor(m, st.start.overlay) === 'overlay');
-  const paneHlines = hlines.filter((m) => paneFor(m, st.start.overlay) === 'pane');
-  // bgcolor also lives outside plotKeys (color channel only); same routing.
-  const bgMetas = [...st.plotMeta.values()]
-    .filter((m) => m.kind === 'bgcolor' && !st.hidden.has(m.id))
-    .sort((a, b) => a.id.localeCompare(b.id));
-  const overlayBg = bgMetas.filter((m) => paneFor(m, st.start.overlay) === 'overlay');
-  const paneBg = bgMetas.filter((m) => paneFor(m, st.start.overlay) === 'pane');
+  const { overlay } = st.start;
+  const panes = new Map<string, PanePlots>();
+  const plotsOf = (id: string): PanePlots => {
+    let plots = panes.get(id);
+    if (!plots) panes.set(id, (plots = { indices: [], status: [], hlines: [], backgrounds: [], fills: [] }));
+    return plots;
+  };
+  // A pane that has its layers keeps them only while something is on it
+  for (const id of st.layers.keys()) plotsOf(id);
+
+  for (let i = 0; i < st.plotKeys.length; i++) {
+    const pane = st.plotPane.get(i);
+    if (pane !== undefined) plotsOf(pane).indices.push(i);
+    // Plots kept off the chart whose display still holds status_line: their
+    // value goes into the status line of the pane they belong to.
+    const meta = metaForKey(st, st.plotKeys[i]);
+    if (!meta || st.hidden.has(meta.id)) continue;
+    const statusPane = statusPaneId(meta, overlay);
+    if (statusPane !== undefined) plotsOf(statusPane).status.push(i);
+  }
+
+  // hline, bgcolor and fill have no column in plotKeys; ordered by id for a
+  // stable figure layout.
+  for (const meta of [...st.plotMeta.values()].sort((a, b) => a.id.localeCompare(b.id))) {
+    if (st.hidden.has(meta.id)) continue;
+    if (meta.kind === 'hline' || meta.kind === 'bgcolor') {
+      const pane = plotPaneId(meta, overlay);
+      if (pane !== undefined) plotsOf(pane)[meta.kind === 'hline' ? 'hlines' : 'backgrounds'].push(meta);
+    } else if (meta.kind === 'fill') {
+      // Sources resolve to plot columns (their own offset/show_last still
+      // apply) or constant hline prices; an unresolvable one is skipped.
+      const isHline = meta.hline1 !== undefined && meta.hline2 !== undefined;
+      const [ref1, ref2] = isHline ? [meta.hline1, meta.hline2] : [meta.plot1, meta.plot2];
+      if (ref1 === undefined || ref2 === undefined) continue;
+      const first = st.plotMeta.get(ref1);
+      const second = st.plotMeta.get(ref2);
+      const source = (ref: string, plot: PlotMetaRecord | undefined): FillSource | undefined => {
+        if (isHline) return plot?.price === undefined ? undefined : { price: plot.price };
+        const plotIndex = st.plotKeys.indexOf(ref);
+        return plotIndex < 0 ? undefined : { plotIndex, plotMeta: plot };
+      };
+      const a = source(ref1, first);
+      const b = source(ref2, second);
+      const pane = fillPaneId(meta, first, second, overlay);
+      if (a && b && pane !== undefined) plotsOf(pane).fills.push({ meta, a, b });
+    }
+  }
 
   // shape/char/arrow columns are not figures — a figure value would feed the
   // pane's y-axis autoscale — they are painted by a separate marker-layer
@@ -1475,59 +1696,8 @@ function rebuildPlotIndicators(st: RunState): void {
     }
     return { lineIdx, markers, arrows, candles };
   };
-  const overlayGroup = splitGroup(overlayIdx);
-  const paneGroup = splitGroup(paneIdx);
-
-  // Plots kept off the chart whose display still holds status_line: their
-  // value goes into the status line of the pane they belong to.
-  const overlayStatus: number[] = [];
-  const paneStatus: number[] = [];
-  for (let i = 0; i < st.plotKeys.length; i++) {
-    const meta = metaForKey(st, st.plotKeys[i]);
-    if (!meta || st.hidden.has(meta.id)) continue;
-    const target = statusOnlyPane(meta, st.start.overlay);
-    if (target === 'overlay') overlayStatus.push(i);
-    else if (target === 'pane') paneStatus.push(i);
-  }
-
-  // fills route to the pane of their first referenced plot/hline; a fill
-  // whose own display hides it (or whose references are unresolvable) is
-  // skipped. Sources resolve to plot columns (their own offset/show_last
-  // still apply) or constant hline prices.
-  const overlayFills: FillItem[] = [];
-  const paneFills: FillItem[] = [];
-  const fillMetas = [...st.plotMeta.values()]
-    .filter((m) => m.kind === 'fill' && !st.hidden.has(m.id))
-    .sort((a, b) => a.id.localeCompare(b.id));
-  for (const m of fillMetas) {
-    if (paneFor(m, st.start.overlay) === 'hidden') continue;
-    let target: PaneTarget;
-    let a: FillSource;
-    let b: FillSource;
-    if (m.hline1 !== undefined && m.hline2 !== undefined) {
-      const h1 = st.plotMeta.get(m.hline1);
-      const h2 = st.plotMeta.get(m.hline2);
-      if (h1?.price === undefined || h2?.price === undefined) continue;
-      target = paneFor(h1, st.start.overlay);
-      a = { price: h1.price };
-      b = { price: h2.price };
-    } else if (m.plot1 !== undefined && m.plot2 !== undefined) {
-      const i1 = st.plotKeys.indexOf(m.plot1);
-      const i2 = st.plotKeys.indexOf(m.plot2);
-      if (i1 < 0 || i2 < 0) continue;
-      const m1 = st.plotMeta.get(m.plot1);
-      target = paneFor(m1, st.start.overlay);
-      a = { plotIndex: i1, plotMeta: m1 };
-      b = { plotIndex: i2, plotMeta: st.plotMeta.get(m.plot2) };
-    } else {
-      continue;
-    }
-    if (target === 'overlay') overlayFills.push({ meta: m, a, b });
-    else if (target === 'pane') paneFills.push({ meta: m, a, b });
-  }
-
   const makeDefinition = (
-    name: string,
+    script: ReturnType<typeof paneScript>,
     lineIdx: number[],
     groupHlines: PlotMetaRecord[],
     precision: number,
@@ -1550,17 +1720,20 @@ function rebuildPlotIndicators(st: RunState): void {
     const stepItems: PlotDrawItem[] = [];
     const areaItems: PlotDrawItem[] = [];
     const trackItems: PlotDrawItem[] = [];
-    const figures: PlotFigureSpec[] = lineIdx.map((i, n) => {
+    // The status line names the pane's script once, not at every value
+    const withoutScript = (title: string): string =>
+      script && title.startsWith(script.prefix) ? title.slice(script.prefix.length) : title;
+    const figures: PlotFigureSpec[] = lineIdx.map((i) => {
       const meta = st.plotMeta.get(st.plotKeys[i]);
-      const fallbackColor = PLOT_COLORS[n % PLOT_COLORS.length];
+      const staticColor = plotColor(meta, i);
       if (meta && (meta.style === 'stepline' || meta.style === 'steplinebr')) {
-        stepItems.push({ plotIndex: i, meta, fallbackColor });
+        stepItems.push({ plotIndex: i, meta, staticColor });
       }
       if (meta && (meta.style === 'area' || meta.style === 'areabr')) {
-        areaItems.push({ plotIndex: i, meta, fallbackColor });
+        areaItems.push({ plotIndex: i, meta, staticColor });
       }
       if (meta?.trackprice === true) {
-        trackItems.push({ plotIndex: i, meta, fallbackColor });
+        trackItems.push({ plotIndex: i, meta, staticColor });
       }
       // The tooltip legend is the chart's status line: a plot whose display
       // leaves out status_line is drawn but gets no legend value.
@@ -1568,13 +1741,14 @@ function rebuildPlotIndicators(st: RunState): void {
         meta,
         figureKey(i),
         colorKey(i),
-        displayIn(meta?.display, 'status_line') ? `${meta?.title ?? st.plotKeys[i]}: ` : undefined,
-        fallbackColor
+        displayIn(meta?.display, 'status_line') ? `${withoutScript(meta?.title ?? st.plotKeys[i])}: `
+          : undefined,
+        staticColor
       );
     });
-    figures.push(...groupHlines.map((m, n) => buildHlineFigure(m, `h${n}`)));
+    figures.push(...groupHlines.map((m, n) => buildHlineFigure(m, `h${n}`, withoutScript(m.title ?? m.id))));
     const statusPrecision = new Map<number, number>();
-    for (const [n, i] of statusIdx.entries()) {
+    for (const i of statusIdx) {
       const meta = metaForKey(st, st.plotKeys[i]);
       if (!meta) continue;
       statusPrecision.set(i, meta.precision ?? precision);
@@ -1583,8 +1757,8 @@ function rebuildPlotIndicators(st: RunState): void {
           meta,
           statusKey(i),
           colorKey(i),
-          `${meta.title ?? st.plotKeys[i]}: `,
-          PLOT_COLORS[(lineIdx.length + n) % PLOT_COLORS.length]
+          `${withoutScript(meta.title ?? st.plotKeys[i])}: `,
+          plotColor(meta, i)
         )
       );
     }
@@ -1606,8 +1780,8 @@ function rebuildPlotIndicators(st: RunState): void {
       back: datumReach(datumIdx.map((i) => metaForKey(st, st.plotKeys[i]) ?? {})).back,
     });
     return {
-      name,
-      shortName: 'Plots',
+      name: 'PynePlots',
+      shortName: script?.name ?? 'Plots',
       precision,
       figures,
       calc: (dataList: PyneBar[]) =>
@@ -1666,12 +1840,11 @@ function rebuildPlotIndicators(st: RunState): void {
   /** Marker layer: no figures (nothing feeds the y-axis autoscale, nothing
    * shows in the tooltip), just a draw callback painting arrows and glyphs. */
   const makeMarkerDefinition = (
-    name: string,
     markers: MarkerItem[],
     arrows: ArrowItem[],
     overlay: boolean
   ) => ({
-    name,
+    name: 'PyneMarkers',
     shortName: NO_LEGEND,
     figures: [],
     calc: () => [],
@@ -1685,8 +1858,8 @@ function rebuildPlotIndicators(st: RunState): void {
 
   /** Background layer: full-height bgcolor fills. zLevel -1 makes KLineChart
    * paint it with destination-over, i.e. behind the candles and plots. */
-  const makeBgDefinition = (name: string, metas: PlotMetaRecord[]) => ({
-    name,
+  const makeBgDefinition = (metas: PlotMetaRecord[]) => ({
+    name: 'PyneBackground',
     shortName: NO_LEGEND,
     figures: [],
     calc: () => [],
@@ -1700,7 +1873,7 @@ function rebuildPlotIndicators(st: RunState): void {
   // pane. KLineChart paints them through the candle color callback, which
   // reads this list at draw time; a changed list only needs a repaint.
   const barcolorMetas = [...st.plotMeta.values()]
-    .filter((m) => m.kind === 'barcolor' && !st.hidden.has(m.id) && paneFor(m, true) !== 'hidden')
+    .filter((m) => m.kind === 'barcolor' && !st.hidden.has(m.id) && plotPaneId(m, true) !== undefined)
     .sort((a, b) => a.id.localeCompare(b.id));
   const barcolorChanged =
     barcolorMetas.length !== st.barcolorMetas.length ||
@@ -1708,109 +1881,20 @@ function rebuildPlotIndicators(st: RunState): void {
   st.barcolorMetas = barcolorMetas;
   if (barcolorChanged) st.chart.setStyles({});
 
-  // Overlay group: plots stacked on the candle pane, markers above them.
-  if (overlayGroup.lineIdx.length || overlayHlines.length || overlayGroup.candles.length ||
-      overlayFills.length || overlayStatus.length) {
-    const pricePrecision = mintickDecimals(st.start.syminfo.mintick);
-    registerIndicator(
-      makeDefinition(
-        'PynePlotsOverlay',
-        overlayGroup.lineIdx,
-        overlayHlines,
-        pricePrecision,
-        overlayGroup.candles,
-        overlayFills,
-        overlayStatus
-      ) as never
-    );
-    if (st.overlayIndicatorId) st.chart.removeIndicator({ id: st.overlayIndicatorId });
-    st.overlayIndicatorId =
-      st.chart.createIndicator({ name: 'PynePlotsOverlay', paneId: 'candle_pane' }, true) ??
-      undefined;
-  } else if (st.overlayIndicatorId) {
-    st.chart.removeIndicator({ id: st.overlayIndicatorId });
-    st.overlayIndicatorId = undefined;
+  for (const [paneId, { indices, status, hlines, backgrounds, fills }] of panes) {
+    const onPrice = paneId === PRICE_PANE_ID;
+    const { lineIdx, markers, arrows, candles } = splitGroup(indices);
+    const hasPlots = lineIdx.length || hlines.length || candles.length || fills.length || status.length;
+    const precision = onPrice
+      ? mintickDecimals(st.start.syminfo.mintick)
+      : panePrecision([...lineIdx.map((i) => st.plotMeta.get(st.plotKeys[i])), ...hlines], 2);
+    setPaneLayer(st, paneId, 'plots',
+      hasPlots ? makeDefinition(paneScript(st, paneId), lineIdx, hlines, precision, candles, fills, status) : undefined, 0);
+    setPaneLayer(st, paneId, 'markers',
+      markers.length || arrows.length ? makeMarkerDefinition(markers, arrows, onPrice) : undefined, 1);
+    setPaneLayer(st, paneId, 'background', backgrounds.length ? makeBgDefinition(backgrounds) : undefined, -1);
   }
-  if (overlayGroup.markers.length || overlayGroup.arrows.length) {
-    registerIndicator(
-      makeMarkerDefinition(
-        'PyneMarkersOverlay',
-        overlayGroup.markers,
-        overlayGroup.arrows,
-        true
-      ) as never
-    );
-    if (st.overlayMarkersIndicatorId) {
-      st.chart.removeIndicator({ id: st.overlayMarkersIndicatorId });
-    }
-    st.overlayMarkersIndicatorId =
-      st.chart.createIndicator({ name: 'PyneMarkersOverlay', paneId: 'candle_pane', zLevel: 1 }, true) ??
-      undefined;
-  } else if (st.overlayMarkersIndicatorId) {
-    st.chart.removeIndicator({ id: st.overlayMarkersIndicatorId });
-    st.overlayMarkersIndicatorId = undefined;
-  }
-  if (overlayBg.length) {
-    registerIndicator(makeBgDefinition('PyneBgOverlay', overlayBg) as never);
-    if (st.overlayBgIndicatorId) st.chart.removeIndicator({ id: st.overlayBgIndicatorId });
-    st.overlayBgIndicatorId =
-      st.chart.createIndicator({ name: 'PyneBgOverlay', paneId: 'candle_pane', zLevel: -1 }, true) ??
-      undefined;
-  } else if (st.overlayBgIndicatorId) {
-    st.chart.removeIndicator({ id: st.overlayBgIndicatorId });
-    st.overlayBgIndicatorId = undefined;
-  }
-
-  // Pane group: a fixed pane id so plots and markers land on one pane. Every
-  // layer stacks: created without stacking, KLineChart would remove every other
-  // indicator of the pane, the drawing layer among them, which
-  // ensureDrawingIndicators would not recreate (its id is still set).
-  if (paneGroup.lineIdx.length || paneHlines.length || paneGroup.candles.length ||
-      paneFills.length || paneStatus.length) {
-    const precision = panePrecision(
-      [...paneGroup.lineIdx.map((i) => st.plotMeta.get(st.plotKeys[i])), ...paneHlines],
-      2
-    );
-    registerIndicator(
-      makeDefinition(
-        'PynePlotsPane',
-        paneGroup.lineIdx,
-        paneHlines,
-        precision,
-        paneGroup.candles,
-        paneFills,
-        paneStatus
-      ) as never
-    );
-    if (st.paneIndicatorId) st.chart.removeIndicator({ id: st.paneIndicatorId });
-    st.paneIndicatorId =
-      st.chart.createIndicator({ name: 'PynePlotsPane', paneId: PLOTS_PANE_ID }, true) ?? undefined;
-  } else if (st.paneIndicatorId) {
-    st.chart.removeIndicator({ id: st.paneIndicatorId });
-    st.paneIndicatorId = undefined;
-  }
-  if (paneGroup.markers.length || paneGroup.arrows.length) {
-    registerIndicator(
-      makeMarkerDefinition('PyneMarkersPane', paneGroup.markers, paneGroup.arrows, false) as never
-    );
-    if (st.paneMarkersIndicatorId) st.chart.removeIndicator({ id: st.paneMarkersIndicatorId });
-    st.paneMarkersIndicatorId =
-      st.chart.createIndicator({ name: 'PyneMarkersPane', paneId: PLOTS_PANE_ID, zLevel: 1 }, true) ??
-      undefined;
-  } else if (st.paneMarkersIndicatorId) {
-    st.chart.removeIndicator({ id: st.paneMarkersIndicatorId });
-    st.paneMarkersIndicatorId = undefined;
-  }
-  if (paneBg.length) {
-    registerIndicator(makeBgDefinition('PyneBgPane', paneBg) as never);
-    if (st.paneBgIndicatorId) st.chart.removeIndicator({ id: st.paneBgIndicatorId });
-    st.paneBgIndicatorId =
-      st.chart.createIndicator({ name: 'PyneBgPane', paneId: PLOTS_PANE_ID, zLevel: -1 }, true) ??
-      undefined;
-  } else if (st.paneBgIndicatorId) {
-    st.chart.removeIndicator({ id: st.paneBgIndicatorId });
-    st.paneBgIndicatorId = undefined;
-  }
+  layoutPanes(st);
 }
 
 /**
@@ -1820,41 +1904,34 @@ function rebuildPlotIndicators(st: RunState): void {
  * live, so ordinary updates just repaint on the next resetData tick.
  */
 function ensureDrawingIndicators(st: RunState): void {
-  const wantOverlay = st.drawings.hasCanvasFor(true, st.start.overlay);
-  const wantPane = st.drawings.hasCanvasFor(false, st.start.overlay);
+  const wanted = st.drawings.canvasPanes(st.start.overlay);
   const xres = makeXResolver(st.bars, st.tsToIndex, () => st.barBase);
-  const makeDef = (name: string, overlay: boolean) => ({
-    name,
+  const makeDef = (paneId: string) => ({
+    name: 'PyneDrawings',
     shortName: NO_LEGEND,
     figures: [],
     calc: () => [],
     draw: (params: IndicatorDrawParams) => {
       const hits: LabelHit[] = [];
-      drawDrawings(drawEnv(st, params, overlay), st.drawings, xres, st.start.overlay, hits);
-      if (state === st) labelTooltip?.update(overlay ? 'candle_pane' : PLOTS_PANE_ID, hits);
+      const env = drawEnv(st, params, paneId === PRICE_PANE_ID);
+      drawDrawings(env, st.drawings, xres, paneId, st.start.overlay, hits);
+      if (state === st) labelTooltip?.update(paneId, hits);
       return false;
     },
   });
-  if (wantOverlay && !st.overlayDrawIndicatorId) {
-    registerIndicator(makeDef('PyneDrawOverlay', true) as never);
-    st.overlayDrawIndicatorId =
-      st.chart.createIndicator({ name: 'PyneDrawOverlay', paneId: 'candle_pane', zLevel: 2 }, true) ??
-      undefined;
-  } else if (!wantOverlay && st.overlayDrawIndicatorId) {
-    st.chart.removeIndicator({ id: st.overlayDrawIndicatorId });
-    st.overlayDrawIndicatorId = undefined;
-    labelTooltip?.update('candle_pane', []);
+  let changed = false;
+  for (const paneId of wanted) {
+    if (st.layers.get(paneId)?.drawings) continue;
+    setPaneLayer(st, paneId, 'drawings', makeDef(paneId), 2);
+    changed = true;
   }
-  if (wantPane && !st.paneDrawIndicatorId) {
-    registerIndicator(makeDef('PyneDrawPane', false) as never);
-    st.paneDrawIndicatorId =
-      st.chart.createIndicator({ name: 'PyneDrawPane', paneId: PLOTS_PANE_ID, zLevel: 2 }, true) ??
-      undefined;
-  } else if (!wantPane && st.paneDrawIndicatorId) {
-    st.chart.removeIndicator({ id: st.paneDrawIndicatorId });
-    st.paneDrawIndicatorId = undefined;
-    labelTooltip?.update(PLOTS_PANE_ID, []);
+  for (const [paneId, layers] of [...st.layers]) {
+    if (!layers.drawings || wanted.has(paneId)) continue;
+    setPaneLayer(st, paneId, 'drawings', undefined, 2);
+    labelTooltip?.update(paneId, []);
+    changed = true;
   }
+  if (changed) layoutPanes(st);
 }
 
 /** Theme and palette values for the trade markers, memoized on the light/dark
@@ -1945,7 +2022,7 @@ function ensureTradeMarkerIndicator(st: RunState): void {
     } as never);
     st.tradeMarkerIndicatorId =
       st.chart.createIndicator(
-        { name: TRADE_MARKER_INDICATOR_NAME, paneId: 'candle_pane', zLevel: 3 },
+        { name: TRADE_MARKER_INDICATOR_NAME, paneId: PRICE_PANE_ID, zLevel: 3 },
         true,
       ) ?? undefined;
   } else if (!want && st.tradeMarkerIndicatorId) {
@@ -1985,17 +2062,16 @@ function tableAnchorCss(position: string | null | undefined): string {
 
 function renderDrawingTables(st: RunState): void {
   if (!tablesEl) return;
-  const layout = JSON.stringify([
-    st.chart.getSize('candle_pane', 'main'), st.chart.getSize(PLOTS_PANE_ID, 'main'),
-  ]);
+  const layout = JSON.stringify(
+    [...new Set([PRICE_PANE_ID, ...st.layers.keys()])].map((id) => [id, st.chart.getSize(id, 'main')])
+  );
   if (st.drawings.tableVersion === st.renderedTableVersion && layout === st.renderedTableLayout) return;
   st.renderedTableVersion = st.drawings.tableVersion;
   st.renderedTableLayout = layout;
   tablesEl.innerHTML = '';
   if (hiddenDrawings.has('table')) return;
   for (const table of st.drawings.tables.values()) {
-    const paneId = table.force_overlay || st.start.overlay ? 'candle_pane' : PLOTS_PANE_ID;
-    const pane = st.chart.getSize(paneId, 'main') ?? st.chart.getSize('candle_pane', 'main');
+    const pane = st.chart.getSize(homePaneId(table, st.start.overlay), 'main') ?? st.chart.getSize(PRICE_PANE_ID, 'main');
     if (!pane) continue;
     const wrap = document.createElement('div');
     wrap.style.cssText =
@@ -2071,7 +2147,7 @@ function buildTableEl(table: TableState, paneW: number, paneH: number): HTMLElem
 // A dropdown (opened from the "Layers" toolbar button) listing the script's
 // plots (swatch + name + kind) plus a "Built-in" section with the chart-level
 // Volume toggle. Clicking a plot row toggles its visibility webview-locally:
-// the plot is routed to the 'hidden' pane and dropped from every layer on the
+// the plot gets no pane and is dropped from every layer on the
 // next indicator rebuild, so nothing re-runs and the accumulated bars/data stay
 // put. The Volume row instead drives the native VOL indicator via applyVolume.
 
@@ -2100,13 +2176,25 @@ const breakpointsPopupEl = ((): HTMLDivElement | null => {
   return el;
 })();
 
+/** The color a plot's row shows: its static one, or the first it takes per bar. */
+function swatchColor(st: RunState, meta: PlotMetaRecord): string | undefined {
+  const seen = meta.dynamic ? st.colorTrack.seen(meta.id)?.get(0) : undefined;
+  if (seen?.length) {
+    const enc = recolor(meta, listColorOf(st, meta), plotStyleOf(meta)?.colors)?.(seen[0]) ?? seen[0];
+    if (typeof enc === 'string') return enc;
+  }
+  if (meta.kind === 'plot') return plotColor(meta, 0);
+  return meta.color ?? (meta.kind === 'hline' ? HLINE_DEFAULT : undefined);
+}
+
 /** Collect one legend entry per plot id: every meta (plotcandle/plotbar's four
  * columns share one id, so they collapse to one row) plus any plot column that
  * arrived without a meta (pynecore < 6.6). */
 function legendEntries(st: RunState): LegendEntry[] {
   const byId = new Map<string, LegendEntry>();
   for (const meta of st.plotMeta.values()) {
-    byId.set(meta.id, { id: meta.id, label: meta.title ?? meta.id, kind: meta.kind, color: meta.color });
+    byId.set(meta.id, { id: meta.id, label: meta.title ?? meta.id, kind: meta.kind,
+      color: swatchColor(st, meta) });
   }
   for (const key of st.plotKeys) {
     if (metaForKey(st, key)) continue;
@@ -2649,7 +2737,7 @@ type PriceAxis = {
 };
 
 function priceAxis(): PriceAxis | undefined {
-  return state?.chart.getYAxes({ paneId: 'candle_pane' })[0] as PriceAxis | undefined;
+  return state?.chart.getYAxes({ paneId: PRICE_PANE_ID })[0] as PriceAxis | undefined;
 }
 
 /**
@@ -2675,7 +2763,7 @@ function setPriceAxisAuto(auto: boolean): void {
   if (!axis) return;
   if (auto) {
     // Re-applying the current template re-arms the flag and relays out.
-    state?.chart.overrideYAxis({ paneId: 'candle_pane', name: priceScaleId });
+    state?.chart.overrideYAxis({ paneId: PRICE_PANE_ID, name: priceScaleId });
   } else if (typeof axis.setRange === 'function') {
     axis.setRange(axis.getRange());
   }
@@ -2692,7 +2780,7 @@ function setPriceAxisAuto(auto: boolean): void {
  * It also re-arms auto-fit, which is exactly what the A button needs.
  */
 function applyPriceScale(): void {
-  state?.chart.overrideYAxis({ paneId: 'candle_pane', name: priceScaleId });
+  state?.chart.overrideYAxis({ paneId: PRICE_PANE_ID, name: priceScaleId });
   syncScaleControls();
 }
 
@@ -2823,6 +2911,7 @@ function uiTick(): void {
       }
     }
     refreshDataWindow();
+    postStyleTargets(st);
     elapsed = performance.now() - t0;
   }
   setTimeout(uiTick, Math.max(UI_TICK_MS, elapsed * 3));
@@ -2983,6 +3072,7 @@ function completeChart(st: RunState, reload: boolean): void {
   renderTables();
   syncToolbar();
   refreshDataWindow();
+  postStyleTargets(st);
   // The new chart is complete: swap the held picture for it.
   unfreezeAfterPaint();
 }
@@ -3226,6 +3316,7 @@ function resizeChartAndPerformance(): void {
   panelResizeFrame = requestAnimationFrame(() => {
     panelResizeFrame = undefined;
     state?.chart.resize();
+    if (state) layoutPanes(state);
     drawPerformance();
     paintRobustness();
     requestAnimationFrame(() => {
@@ -3637,7 +3728,7 @@ container.addEventListener('click', (event) => {
   const bounds = container.getBoundingClientRect();
   const converted = state.chart.convertFromPixel(
     [{ x: event.clientX - bounds.left }],
-    { paneId: 'candle_pane' }
+    { paneId: PRICE_PANE_ID }
   );
   const point = Array.isArray(converted) ? converted[0] : converted;
   if (typeof point?.timestamp === 'number') selectBreakpointTimestamp(point.timestamp);
@@ -3858,7 +3949,7 @@ function dataWindowModel(st: RunState): DataWindowModel | undefined {
       // The value drawn at this bar: offset shifts a series right.
       const src = index - (meta?.offset ?? 0);
       const v = src >= 0 && src <= last ? st.bars[src].plots?.[i] ?? null : null;
-      let color: string | null = meta?.color ?? PLOT_COLORS[i % PLOT_COLORS.length];
+      let color: string | null = plotColor(meta, i);
       if (meta?.kind === 'arrow' && typeof v === 'number') {
         color = (v < 0 ? meta.colordown : meta.colorup) ?? color;
       }
@@ -3913,7 +4004,7 @@ function barIndexAt(event: PointerEvent): number | undefined {
   const bounds = container.getBoundingClientRect();
   const converted = state.chart.convertFromPixel(
     [{ x: event.clientX - bounds.left }],
-    { paneId: 'candle_pane' }
+    { paneId: PRICE_PANE_ID }
   );
   const point = Array.isArray(converted) ? converted[0] : converted;
   return typeof point?.dataIndex === 'number' ? point.dataIndex : undefined;
@@ -3972,7 +4063,7 @@ function toggleMeasureDrawing(): void {
   closeCandlePopup();
   const id = st.chart.createOverlay({
     name: MEASURE_OVERLAY_NAME,
-    paneId: 'candle_pane',
+    paneId: PRICE_PANE_ID,
     onDrawEnd: ({ overlay }) => {
       if (overlay.id === measureOverlayId) measureDrawing = false;
     },
@@ -4231,16 +4322,24 @@ host.onMessage((msg) => {
       break;
     case 'plotMeta':
       if (state) {
-        for (const m of msg.metas) state.plotMeta.set(m.id, m);
+        for (const m of msg.metas) state.sentMeta.set(m.id, m);
+        applyStyles(state);
         state.metaDirty = true;
         state.dirty = true;
       }
       break;
     case 'colors':
       if (state) {
-        state.colorTrack.addRows(msg.d, state.tsToIndex);
+        if (state.colorTrack.addRows(msg.d, state.tsToIndex)) {
+          applyStyles(state);
+          state.metaDirty = true;
+          state.dirty = true;
+        }
         liveChanged(state);
       }
+      break;
+    case 'styles':
+      setStyles(msg.styles);
       break;
     case 'drawings':
       if (state) {

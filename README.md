@@ -39,7 +39,7 @@ them from its own design tokens.
 | `@pynesys/pyne-ui/chart/internal`        | pure helpers of the chart page, for PyneIDE's tests          |
 | `@pynesys/pyne-ui/data`                  | timeframes and provider strings                              |
 | `@pynesys/pyne-ui/editor`                | Pine Script for CodeMirror 6                                 |
-| `@pynesys/pyne-ui/inputs`                | a script's inputs and strategy properties form               |
+| `@pynesys/pyne-ui/inputs`                | a script's settings form: inputs, properties, plot styles    |
 | `@pynesys/pyne-ui/dashboard`             | the live dashboard: layout, page, chart event stream         |
 | `@pynesys/pyne-ui/tooltip`               | hover tooltips for a webview page                            |
 
@@ -54,9 +54,13 @@ the same colours. The colours come from `--pe-syntax-*` CSS variables
 CodeMirror packages are peer dependencies, so the app and the package share one
 copy.
 
-The inputs form renders a script's `InputSpec` list, and a strategy's
-properties on a second tab: `mountInputsForm(container, host)` mounts it into a
-page, and the form posts `save` with the values when the user saves. With the
+The inputs form renders a script's `InputSpec` list, a strategy's properties and
+the style of the script's plots, each on a tab: `mountInputsForm(container,
+host)` mounts it into a page, and the form posts `save` with the values when the
+user saves. The Style tab needs the chart: the host passes the plots the chart
+page reported (`styleTargets`) in the form's payload, keeps the saved
+`ScriptStyle` with the script's other settings, and sends it to the chart page
+(`styles`), which redraws without a new run. With the
 `autoSave` option the form gets a checkbox, and while it is on, every edit is
 saved by itself: a choice at once, a typed value after a pause. PyneIDE
 fills it from the script's `.toml`; a web app fills it from a compiled module's

@@ -4,8 +4,10 @@
  * compiled module's settings table (`inspect`).
  */
 
+import type { ScriptStyle, StylePlot } from '../chart/scriptStyle';
+
 /** Version of this contract, posted with `ready`. */
-export const INPUTS_PROTOCOL = 1;
+export const INPUTS_PROTOCOL = 2;
 
 /** One `input.*` of a script. */
 export interface InputSpec {
@@ -39,7 +41,7 @@ export interface PropertyState {
   value: InputValue | null;
 }
 
-export type InputsTab = 'inputs' | 'properties';
+export type InputsTab = 'inputs' | 'properties' | 'style';
 
 export interface InputsPayload {
   /** The script's name, shown as the form's title */
@@ -50,6 +52,9 @@ export interface InputsPayload {
   values: Record<string, InputValue>;
   /** Strategies only */
   properties?: Record<string, PropertyState> | null;
+  /** The Style tab: what the chart reported of the script's plots (`styleTargets`)
+   * and the style the host keeps. Without it the form has no such tab. */
+  style?: { plots: StylePlot[]; value: ScriptStyle } | null;
   tab?: InputsTab;
   warning?: string | null;
 }
@@ -65,4 +70,10 @@ export type InputsInMessage =
 /** What the form sends to its host. */
 export type InputsOutMessage =
   | { type: 'ready'; protocol: number }
-  | { type: 'save'; values: Record<string, InputValue>; properties?: Record<string, InputValue> };
+  /** `style` holds only what differs from the script's own; it needs no new run */
+  | {
+      type: 'save';
+      values: Record<string, InputValue>;
+      properties?: Record<string, InputValue>;
+      style?: ScriptStyle;
+    };

@@ -13,5 +13,6 @@ export * from './events';
 export * from './labelLinks';
 export * from './messages';
 export * from './priceScale';
+export * from './scriptStyle';
 export { ChartStream, emptySnapshot, type ChartSnapshot } from './stream';
 export type * from './records';

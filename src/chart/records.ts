@@ -63,6 +63,9 @@ export interface StartEvent {
   scriptType: 'indicator' | 'strategy' | 'library';
   /** Script-level `overlay=` from indicator()/strategy(): plots default to the price pane. */
   overlay: boolean;
+  /** Several scripts in one stream (a dashboard chart): the ones that draw on a
+   * pane of their own, top to bottom. Their records name it in `pane`. */
+  panes?: string[];
   /** Strategy starting balance; absent for indicators and legacy persisted outputs. */
   initialCapital?: number;
   /** True for a data-only chart preview (raw candles, no script/plots). */
@@ -220,6 +223,13 @@ export interface PlotMetaRecord {
   format?: string;
   precision?: number;
   force_overlay?: boolean;
+  /** The own pane it belongs to, one of the start's `panes`. */
+  pane?: string;
+  /** Several scripts in one stream: the one it belongs to. Its id, title and
+   * references start with it (`<script>: `). */
+  script?: string;
+  /** False: the script keeps the plot out of the Style tab. */
+  editable?: boolean;
   /** Fixed price level (kind 'hline'). */
   price?: number;
   /** 'solid' | 'dotted' | 'dashed' (kind 'hline'). */
@@ -278,7 +288,8 @@ export type DrawingFamily = 'line' | 'label' | 'box' | 'table' | 'polyline' | 'l
  * `s` is the full serialized state (absent for deletes) — colors are
  * #RRGGBBAA, enums are names (xloc 'bar_index'|'bar_time', extend
  * 'none'|'left'|'right'|'both', line style 'solid'|'dotted'|'dashed'|
- * 'arrow_*', ...), na coordinates are null. `i` is the 0-based bar index
+ * 'arrow_*', ...), na coordinates are null; `pane` is the own pane it belongs to,
+ * one of the start's `panes`. `i` is the 0-based bar index
  * the change was detected on and always refers to an already-delivered bar.
  */
 export interface DrawingEventRecord {
