@@ -375,10 +375,15 @@ export function mountDashboard(
 
   /** A stopped chart covers its chart (below the toolbar, which can still
    * change the symbol or remove the chart) with the reason and a Retry; a
-   * chart whose history downloads shows how far it got over the empty chart. */
+   * chart whose history downloads shows how far it got over the empty chart, and
+   * one that only waits a spinner. */
   function renderOverlay(key: string, cell: Cell, chart: DashboardViewChart): void {
     if (chart.state === 'loading' && chart.progress !== undefined) {
       renderProgress(cell, chart.progress, chart.message ?? 'Loading', chart.detail);
+      return;
+    }
+    if (chart.empty && (chart.state === 'starting' || chart.state === 'loading')) {
+      renderSpinner(cell, chart.message ?? (chart.state === 'starting' ? 'Starting' : 'Loading'));
       return;
     }
     cell.overlay.replaceChildren();
@@ -389,6 +394,21 @@ export function mountDashboard(
     const retry = el(doc, 'button', 'pd-primary', 'Retry');
     retry.addEventListener('click', () => host.post({ type: 'restartChart', key }));
     cell.overlay.append(el(doc, 'div', 'pd-overlay-message', chart.message ?? 'The chart stopped.'), retry);
+  }
+
+  /** A spinner over the empty chart, updated in place so it turns evenly. */
+  function renderSpinner({ overlay }: Cell, label: string): void {
+    let text = overlay.querySelector<HTMLDivElement>('.pd-spinner-label');
+    if (!text) {
+      const spinner = el(doc, 'div', 'pd-spinner');
+      spinner.setAttribute('aria-hidden', 'true');
+      text = el(doc, 'div', 'pd-spinner-label');
+      overlay.replaceChildren(spinner, text);
+      overlay.classList.add('loading');
+      overlay.setAttribute('role', 'status');
+    }
+    if (text.textContent !== label) text.textContent = label;
+    overlay.hidden = false;
   }
 
   /** The download's progress, updated in place so the bar moves smoothly. */

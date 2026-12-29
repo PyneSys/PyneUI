@@ -97,7 +97,9 @@ import {
   type TableState,
 } from './drawings';
 import { LabelTooltip } from './labelTooltip';
+import { pendingDefinition, registerLegendSpinner, spinLegend } from './legendSpinner';
 import { barLegend, barRange } from './missingPrices';
+import { pendingScripts } from './pendingScripts';
 import { createBarTimeFormatter, isDayPeriod, tradingDayMoment } from './barTime';
 import { HLINE_DEFAULT, assignListColors, fillListColor, recolor, styledMeta, stylePlot } from './styles';
 import { TailCalc, datumReach, formatCountdown, msToPeriodEnd, periodMs } from './liveSeries';
@@ -161,6 +163,7 @@ import { isDarkScheme } from '../../theme';
 import { pageHost } from './host';
 
 installTooltips();
+registerLegendSpinner();
 
 const host = pageHost();
 
@@ -383,6 +386,8 @@ interface PaneLayers {
   markers?: string;
   background?: string;
   drawings?: string;
+  /** The legend rows of the loading scripts. */
+  pending?: string;
 }
 
 interface RunState {
@@ -1014,7 +1019,7 @@ function restoreView(st: RunState): void {
  * its progress instead, and a bridge that dies never sends `end` at all. */
 const FREEZE_MAX_MS = 1500;
 
-/** A re-run that finishes this fast needs no spinner — showing one would be a
+/** A load or a re-run that finishes this fast needs no spinner — showing one would be a
  * blink of its own, which is exactly what the held frame is there to avoid. */
 const BUSY_DELAY_MS = 250;
 
@@ -1023,6 +1028,32 @@ let freezeDeadline: number | undefined;
 let freezeSize: { width: number; height: number } | undefined;
 let busyTimer: number | undefined;
 const busyEl = document.getElementById('chart-busy') as HTMLDivElement | null;
+
+/** The host said that the chart's run starts or loads (a chart of its own). */
+let hostLoading = false;
+
+/**
+ * Show or hide the spinner: the chart loads, or a re-run fills it behind the
+ * held picture. An empty chart in a dashboard gets none here, as the dashboard
+ * page covers it with its own.
+ */
+function syncBusy(): void {
+  const cell = currentCell();
+  const noBars = !state?.bars.length;
+  const loading = cell ? !noBars && (cell.state === 'starting' || cell.state === 'loading') : hostLoading;
+  if (!loading && !isFrozen()) {
+    clearTimeout(busyTimer);
+    busyTimer = undefined;
+    if (busyEl) busyEl.hidden = true;
+    return;
+  }
+  busyEl?.classList.toggle('no-bars', noBars && !isFrozen());
+  if (!busyEl?.hidden || busyTimer !== undefined) return;
+  busyTimer = window.setTimeout(() => {
+    busyTimer = undefined;
+    if (busyEl) busyEl.hidden = false;
+  }, BUSY_DELAY_MS);
+}
 
 function freezeChart(): void {
   unfreezeChart();
@@ -1062,10 +1093,7 @@ function freezeChart(): void {
   freezeEl = snap;
   freezeSize = { width: rect.width, height: rect.height };
   freezeDeadline = window.setTimeout(unfreezeChart, FREEZE_MAX_MS);
-  busyTimer = window.setTimeout(() => {
-    busyTimer = undefined;
-    if (busyEl) busyEl.hidden = false;
-  }, BUSY_DELAY_MS);
+  syncBusy();
 }
 
 function isFrozen(): boolean {
@@ -1091,15 +1119,11 @@ function unfreezeChart(): void {
     clearTimeout(freezeDeadline);
     freezeDeadline = undefined;
   }
-  if (busyTimer !== undefined) {
-    clearTimeout(busyTimer);
-    busyTimer = undefined;
-  }
-  if (busyEl) busyEl.hidden = true;
   if (!freezeEl) return;
   freezeEl.remove();
   freezeEl = undefined;
   freezeSize = undefined;
+  syncBusy();
   // The layers left untouched while frozen catch up in one go.
   if (state) {
     state.renderedTableVersion = -1;
@@ -1136,6 +1160,7 @@ function startRun(start: StartEvent): void {
     // Same script, same feed: hold the picture over the teardown and refill.
     // A different feed must not keep showing bars it no longer draws.
     if (viewAnchor) freezeChart();
+    stopLegendSpin();
     dispose(state.chart);
   }
   container.innerHTML = '';
@@ -1261,8 +1286,34 @@ function startRun(start: StartEvent): void {
   debugOverlayId = undefined;
   syncDebugPosition(state);
   syncBreakpointOverlays(state);
+  syncPendingScripts(state);
+  syncBusy();
   syncToolbar();
   updateRealtimeButton();
+}
+
+/** The scripts whose legend rows wait, and what stops their spinners. */
+let pendingShown = '';
+let endLegendSpin: (() => void) | undefined;
+
+function stopLegendSpin(): void {
+  endLegendSpin?.();
+  endLegendSpin = undefined;
+  pendingShown = '';
+}
+
+/** Give each script of the cell that the chart does not draw yet its legend row. */
+function syncPendingScripts(st: RunState): void {
+  const ids = pendingScripts(currentCell()?.scripts ?? [], st.start);
+  const shown = ids.join('\n');
+  if (shown === pendingShown) return;
+  stopLegendSpin();
+  pendingShown = shown;
+  setPaneLayer(st, PRICE_PANE_ID, 'pending', ids.length
+    ? pendingDefinition(ids, mintickDecimals(st.start.syminfo.mintick),
+        () => st.chart.getStyles().indicator.tooltip.legend.color)
+    : undefined, 3);
+  if (ids.length) endLegendSpin = spinLegend(st.chart, PRICE_PANE_ID);
 }
 
 function syncDebugPosition(st: RunState): void {
@@ -4260,6 +4311,8 @@ initDashboardCell({
       renderPlotList(state);
       positionPlotsPopup();
     }
+    if (state) syncPendingScripts(state);
+    syncBusy();
     syncLiveStatus();
   },
 });
@@ -4268,6 +4321,10 @@ host.onMessage((msg) => {
   switch (msg.type) {
     case 'maximized':
       setMaximized(msg.maximized);
+      break;
+    case 'loading':
+      hostLoading = msg.loading;
+      syncBusy();
       break;
     case 'cell':
       setCell(msg.cell);
@@ -4287,6 +4344,7 @@ host.onMessage((msg) => {
       if (state.tickTs !== undefined && lastTs !== undefined && lastTs >= state.tickTs) {
         closeForming(state);
       }
+      if (busyEl?.classList.contains('no-bars')) syncBusy();
       liveChanged(state);
       break;
     }

@@ -716,14 +716,16 @@ ${(opts.headScripts ?? []).map((script) => scriptTag(script, opts.nonce) + '\n')
     box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35); font-size: 11px; user-select: none;
   }
   #breakpoint-pick[hidden] { display: none; }
-  /* Shown over a held frame while a re-run recomputes (see freezeChart). */
+  /* The chart is loading, or a re-run recomputes behind a held frame (see
+     syncBusy); in the middle while there are no bars to see. */
   #chart-busy {
     position: absolute; z-index: 5; top: 10px; left: 50%; transform: translateX(-50%);
-    width: 14px; height: 14px; box-sizing: border-box; border-radius: 50%;
+    width: 18px; height: 18px; box-sizing: border-box; border-radius: 50%;
     border: 2px solid var(--pc-panel-border, #444);
     border-top-color: var(--pc-progressBar-background, var(--pc-focusBorder, #007fd4));
-    opacity: 0.7; pointer-events: none; animation: chart-busy-spin 0.9s linear infinite;
+    pointer-events: none; animation: chart-busy-spin 0.9s linear infinite;
   }
+  #chart-busy.no-bars { top: calc(50% - 15px); width: 30px; height: 30px; border-width: 3px; }
   #chart-busy[hidden] { display: none; }
   @keyframes chart-busy-spin { to { transform: translateX(-50%) rotate(360deg); } }
   @media (prefers-reduced-motion: reduce) { #chart-busy { animation: none; } }
@@ -1080,7 +1082,7 @@ ${opts.embedded ? CELL_GROUP : CSV_GROUP}
 <aside id="drawing-tools" aria-label="Drawing tools" hidden></aside>
 <div id="chart-area">
   <div id="chart"></div>
-  <div id="chart-busy" role="progressbar" aria-label="Recomputing the chart" hidden></div>
+  <div id="chart-busy" role="progressbar" aria-label="Loading the chart" hidden></div>
   <div id="breakpoint-pick" hidden>
     <span id="breakpoint-pick-label"></span>
     <button id="breakpoint-pick-cancel" title="Cancel (Escape)">×</button>

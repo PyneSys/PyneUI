@@ -42,6 +42,14 @@ const CSS = `
   color: var(--pc-foreground, #ccc);
 }
 .pyne-dashboard .pd-loading-detail { font-size: 12px; color: var(--pc-descriptionForeground, #999); }
+.pyne-dashboard .pd-spinner {
+  width: 30px; height: 30px; box-sizing: border-box; border-radius: 50%;
+  border: 3px solid color-mix(in srgb, var(--pc-foreground, #ccc) 18%, transparent);
+  border-top-color: var(--pc-progressBar-background, #0e70c0);
+  animation: pd-spin 0.9s linear infinite;
+}
+.pyne-dashboard .pd-spinner-label { font-size: 13px; color: var(--pc-descriptionForeground, #999); }
+@keyframes pd-spin { to { transform: rotate(360deg); } }
 .pyne-dashboard .pd-progress {
   height: 5px; overflow: hidden; border-radius: 4px;
   background: color-mix(in srgb, var(--pc-foreground, #ccc) 14%, transparent);
@@ -56,6 +64,7 @@ const CSS = `
 @keyframes pd-stripes { from { background-position: 20px 0; } to { background-position: 0 0; } }
 @media (prefers-reduced-motion: reduce) {
   .pyne-dashboard .pd-progress-fill { transition: none; animation: none; }
+  .pyne-dashboard .pd-spinner { animation: none; }
 }
 .pyne-dashboard .pd-splitter { position: absolute; z-index: 2; }
 .pyne-dashboard .pd-splitter.horizontal { cursor: col-resize; }

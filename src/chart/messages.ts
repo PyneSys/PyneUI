@@ -21,7 +21,7 @@ import type { PriceScaleId } from './priceScale';
 import type { ScriptStyle, StylePlot } from './scriptStyle';
 
 /** The version of this message contract, sent in `ready`. Raise it on any change. */
-export const CHART_PROTOCOL = 2;
+export const CHART_PROTOCOL = 3;
 
 /** One visual chart marker aggregated from every native source breakpoint on
  * this script that contains the same managed time condition. */
@@ -90,6 +90,9 @@ export type ChartCellAction =
 
 export type ChartInMessage =
   | { type: 'reset'; start: StartEvent }
+  /** The chart's run is starting or loads its history: a chart of its own shows a
+   * spinner until the host says it is over (a dashboard cell has its `state`). */
+  | { type: 'loading'; loading: boolean }
   /** A dashboard cell's scripts and actions; each one replaces the last. */
   | { type: 'cell'; cell: ChartCell }
   /** The dashboard chart fills the whole dashboard (or is back in its cell). */

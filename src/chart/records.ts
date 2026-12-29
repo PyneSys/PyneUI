@@ -66,6 +66,9 @@ export interface StartEvent {
   /** Several scripts in one stream (a dashboard chart): the ones that draw on a
    * pane of their own, top to bottom. Their records name it in `pane`. */
   panes?: string[];
+  /** Several scripts in one stream: the ones it holds. A script of the chart that
+   * is not among them is still loading. */
+  scripts?: string[];
   /** Strategy starting balance; absent for indicators and legacy persisted outputs. */
   initialCapital?: number;
   /** True for a data-only chart preview (raw candles, no script/plots). */

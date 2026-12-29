@@ -9,7 +9,7 @@ import type { ChartCell, ChartInMessage, ChartOutMessage } from '../chart/messag
 import type { DropSide, LayoutNode } from './layout';
 
 /** The version of this contract, posted with `ready`. */
-export const DASHBOARD_PROTOCOL = 1;
+export const DASHBOARD_PROTOCOL = 2;
 
 export type DashboardChartState = ChartCell['state'];
 
@@ -24,6 +24,9 @@ export interface DashboardViewChart {
   progress?: number;
   /** A line under the progress bar, such as where the history comes from. */
   detail?: string;
+  /** The chart has no bars yet: while it starts and loads without a `progress`,
+   * it is covered with a spinner and `message`. */
+  empty?: boolean;
 }
 
 export interface DashboardView {

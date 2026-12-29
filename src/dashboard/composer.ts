@@ -247,6 +247,7 @@ export class ChartComposer {
       scriptType: strategy ? 'strategy' : 'indicator',
       overlay: false,
       panes: scripts.filter((s) => !s.start?.overlay).map((s) => s.id),
+      scripts: scripts.map((s) => s.id),
       initialCapital: strategy?.initialCapital,
       dataOnly: scripts.length === 0 ? true : undefined,
       live: base.live && { ...base.live, historyTrades: strategy?.live?.historyTrades ?? false },

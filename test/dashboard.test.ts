@@ -333,6 +333,7 @@ test('every script that is not an overlay gets a pane of its own, in the order o
     c.slot(id, { e: 'live' });
   }
   assert.deepEqual(out[0].panes, ['macd', 'rsi']);
+  assert.deepEqual(out[0].scripts, ['macd', 'ema', 'rsi']);
   const metas = out.filter((ev) => ev.e === 'plotMeta').flatMap((ev) => ev.metas);
   assert.deepEqual(metas.map((meta: any) => [meta.id, meta.pane, meta.force_overlay]), [
     ['macd: x', 'macd', undefined], ['macd: h', 'macd', undefined],
