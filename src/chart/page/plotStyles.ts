@@ -71,6 +71,8 @@ export interface PlotFigureSpec {
   key: string;
   /** Tooltip legend label; figures without one stay out of the tooltip. */
   title?: string;
+  /** The script of a merged stream the plot belongs to. */
+  script?: string;
   type: string;
   baseValue?: number;
   attrs?: (params: {

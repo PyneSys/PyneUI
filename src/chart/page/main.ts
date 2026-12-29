@@ -97,7 +97,7 @@ import {
   type TableState,
 } from './drawings';
 import { LabelTooltip } from './labelTooltip';
-import { pendingDefinition, registerLegendSpinner, spinLegend } from './legendSpinner';
+import { pendingDefinition, registerLegendSpinner, spinLegend, SPINNER_TEXT } from './legendSpinner';
 import { barLegend, barRange } from './missingPrices';
 import { pendingScripts } from './pendingScripts';
 import { createBarTimeFormatter, isDayPeriod, tradingDayMoment } from './barTime';
@@ -392,6 +392,8 @@ interface PaneLayers {
 
 interface RunState {
   chart: Chart;
+  /** The scripts with rows in each pane's legend. */
+  legendScripts: Map<string, Set<string>>;
   start: StartEvent;
   bars: PyneBar[];
   plotKeys: string[];
@@ -1197,6 +1199,7 @@ function startRun(start: StartEvent): void {
     start,
     bars: [],
     plotKeys: [],
+    legendScripts: new Map(),
     plotMeta: new Map(),
     sentMeta: new Map(),
     colorTrack: new ColorTrack(),
@@ -1292,28 +1295,37 @@ function startRun(start: StartEvent): void {
   updateRealtimeButton();
 }
 
-/** The scripts whose legend rows wait, and what stops their spinners. */
+/** What the legend's spinners stand for, and what stops them. */
 let pendingShown = '';
-let endLegendSpin: (() => void) | undefined;
+let endLegendSpins: (() => void)[] = [];
+/** Scripts that calculate again: their legend rows show a spinner, not values. */
+let reloadingScripts: ReadonlySet<string> = new Set();
 
 function stopLegendSpin(): void {
-  endLegendSpin?.();
-  endLegendSpin = undefined;
+  reloadingScripts = new Set();
+  for (const end of endLegendSpins) end();
+  endLegendSpins = [];
   pendingShown = '';
 }
 
-/** Give each script of the cell that the chart does not draw yet its legend row. */
+/** Show in the legend which scripts of the cell are still loading. */
 function syncPendingScripts(st: RunState): void {
-  const ids = pendingScripts(currentCell()?.scripts ?? [], st.start);
-  const shown = ids.join('\n');
+  const withRow = new Set([...st.legendScripts.values()].flatMap((scripts) => [...scripts]));
+  const { added, reloading } = pendingScripts(currentCell()?.scripts ?? [], st.start, withRow);
+  const panes = [...st.legendScripts]
+    .filter(([, scripts]) => reloading.some((id) => scripts.has(id)))
+    .map(([paneId]) => paneId);
+  if (added.length && !panes.includes(PRICE_PANE_ID)) panes.push(PRICE_PANE_ID);
+  const shown = JSON.stringify([added, reloading, panes]);
   if (shown === pendingShown) return;
   stopLegendSpin();
   pendingShown = shown;
-  setPaneLayer(st, PRICE_PANE_ID, 'pending', ids.length
-    ? pendingDefinition(ids, mintickDecimals(st.start.syminfo.mintick),
+  reloadingScripts = new Set(reloading);
+  setPaneLayer(st, PRICE_PANE_ID, 'pending', added.length
+    ? pendingDefinition(added, mintickDecimals(st.start.syminfo.mintick),
         () => st.chart.getStyles().indicator.tooltip.legend.color)
     : undefined, 3);
-  if (ids.length) endLegendSpin = spinLegend(st.chart, PRICE_PANE_ID);
+  endLegendSpins = panes.map((paneId) => spinLegend(st.chart, paneId));
 }
 
 function syncDebugPosition(st: RunState): void {
@@ -1788,14 +1800,17 @@ function rebuildPlotIndicators(st: RunState): void {
       }
       // The tooltip legend is the chart's status line: a plot whose display
       // leaves out status_line is drawn but gets no legend value.
-      return buildFigure(
-        meta,
-        figureKey(i),
-        colorKey(i),
-        displayIn(meta?.display, 'status_line') ? `${withoutScript(meta?.title ?? st.plotKeys[i])}: `
-          : undefined,
-        staticColor
-      );
+      return {
+        ...buildFigure(
+          meta,
+          figureKey(i),
+          colorKey(i),
+          displayIn(meta?.display, 'status_line') ? `${withoutScript(meta?.title ?? st.plotKeys[i])}: `
+            : undefined,
+          staticColor
+        ),
+        script: meta?.script,
+      };
     });
     figures.push(...groupHlines.map((m, n) => buildHlineFigure(m, `h${n}`, withoutScript(m.title ?? m.id))));
     const statusPrecision = new Map<number, number>();
@@ -1803,15 +1818,16 @@ function rebuildPlotIndicators(st: RunState): void {
       const meta = metaForKey(st, st.plotKeys[i]);
       if (!meta) continue;
       statusPrecision.set(i, meta.precision ?? precision);
-      figures.push(
-        buildStatusFigure(
+      figures.push({
+        ...buildStatusFigure(
           meta,
           statusKey(i),
           colorKey(i),
           `${withoutScript(meta.title ?? st.plotKeys[i])}: `,
           plotColor(meta, i)
-        )
-      );
+        ),
+        script: meta.script,
+      });
     }
     const thousands = st.chart.getThousandsSeparator();
     const decimalFold = st.chart.getDecimalFold();
@@ -1835,6 +1851,27 @@ function rebuildPlotIndicators(st: RunState): void {
       shortName: script?.name ?? 'Plots',
       precision,
       figures,
+      // KLineChart's own rows, unless a script of theirs calculates again
+      createTooltipDataSource: ({ indicator, crosshair }: {
+        indicator: { result: PlotDatum[] };
+        crosshair: { dataIndex?: number };
+      }) => {
+        const rows = figures.filter((figure) => typeof figure.title === 'string');
+        if (!rows.some((figure) => figure.script !== undefined && reloadingScripts.has(figure.script))) return {};
+        const current = indicator.result[crosshair.dataIndex ?? -1];
+        return {
+          legends: rows.map((figure) => {
+            const color = figure.styles({ data: { current } }).color;
+            const value = current?.[figure.key];
+            const text = figure.script !== undefined && reloadingScripts.has(figure.script)
+              ? SPINNER_TEXT
+              : typeof value === 'number'
+                ? decimalFold.format(thousands.format(value.toFixed(precision)))
+                : value ?? st.chart.getStyles().indicator.tooltip.legend.defaultValue;
+            return { title: { text: figure.title, color }, value: { text, color } };
+          }),
+        };
+      },
       calc: (dataList: PyneBar[]) =>
         tail.calc(dataList, (barIndex) => {
           const out: PlotDatum = {};
@@ -1932,6 +1969,7 @@ function rebuildPlotIndicators(st: RunState): void {
   st.barcolorMetas = barcolorMetas;
   if (barcolorChanged) st.chart.setStyles({});
 
+  st.legendScripts.clear();
   for (const [paneId, { indices, status, hlines, backgrounds, fills }] of panes) {
     const onPrice = paneId === PRICE_PANE_ID;
     const { lineIdx, markers, arrows, candles } = splitGroup(indices);
@@ -1939,13 +1977,18 @@ function rebuildPlotIndicators(st: RunState): void {
     const precision = onPrice
       ? mintickDecimals(st.start.syminfo.mintick)
       : panePrecision([...lineIdx.map((i) => st.plotMeta.get(st.plotKeys[i])), ...hlines], 2);
-    setPaneLayer(st, paneId, 'plots',
-      hasPlots ? makeDefinition(paneScript(st, paneId), lineIdx, hlines, precision, candles, fills, status) : undefined, 0);
+    const plots = hasPlots
+      ? makeDefinition(paneScript(st, paneId), lineIdx, hlines, precision, candles, fills, status)
+      : undefined;
+    setPaneLayer(st, paneId, 'plots', plots, 0);
+    const named = plots?.figures.flatMap(({ title, script }) => (title !== undefined && script ? [script] : []));
+    if (named?.length) st.legendScripts.set(paneId, new Set(named));
     setPaneLayer(st, paneId, 'markers',
       markers.length || arrows.length ? makeMarkerDefinition(markers, arrows, onPrice) : undefined, 1);
     setPaneLayer(st, paneId, 'background', backgrounds.length ? makeBgDefinition(backgrounds) : undefined, -1);
   }
   layoutPanes(st);
+  syncPendingScripts(st);
 }
 
 /**

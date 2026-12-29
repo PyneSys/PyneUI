@@ -1,8 +1,9 @@
 /**
- * The scripts of a dashboard chart that are still loading, as rows of the price
- * pane's legend: the script's id, and a spinner where its values will be. The
- * rows are an indicator without a plot, so KLineChart lays them out with the
- * other plots' rows. It writes a legend value as text, so the spinner is a text
+ * The scripts of a dashboard chart that are still loading, in the legend. One
+ * the chart does not draw yet is a row of the price pane's: the script's id, and
+ * a spinner where its values will be. The rows are an indicator without a plot,
+ * so KLineChart lays them out with the other plots' rows. One that calculates
+ * again keeps its own rows, with the spinner in place of the values. KLineChart writes a legend value as text, so the spinner is a text
  * of blanks that the `text` figure draws as a ring.
  */
 import {
@@ -12,7 +13,7 @@ import {
 import type { PlotFigureSpec } from './plotStyles';
 
 /** Two figure spaces: a value no plot has, about as wide as the ring. */
-const SPINNER_TEXT = '\u2007\u2007';
+export const SPINNER_TEXT = '\u2007\u2007';
 /** One turn of the ring. */
 const TURN_MS = 900;
 /** Time between two steps of the ring. */
@@ -82,18 +83,20 @@ function stillSpinner(): boolean {
 }
 
 /**
- * Turns the legend's spinners until the returned callback is called.
+ * Draws a pane's legend with its spinners, and turns them, until the returned
+ * callback is called.
  * @param chart - The chart, which must not be disposed before the callback
  * @param paneId - The pane with the rows
  */
 export function spinLegend(chart: Chart, paneId: string): () => void {
-  if (stillSpinner()) return () => undefined;
   const id = chart.createOverlay({
     name: SPINNER_OVERLAY_NAME, paneId, points: [{ timestamp: 0, value: 0 }], lock: true, extendData: 0,
   });
   if (typeof id !== 'string') return () => undefined;
   let step = 0;
-  const timer = window.setInterval(() => chart.overrideOverlay({ id, extendData: ++step }), STEP_MS);
+  const timer = stillSpinner()
+    ? undefined
+    : window.setInterval(() => chart.overrideOverlay({ id, extendData: ++step }), STEP_MS);
   return () => {
     window.clearInterval(timer);
     chart.removeOverlay({ id });
