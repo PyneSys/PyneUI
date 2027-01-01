@@ -42,6 +42,8 @@ export interface ChartLinkHooks {
 /** Out of the pane: the crosshair's horizontal line is not seen there. */
 const NO_LINE_Y = -1000;
 
+type CrosshairLink = Extract<ChartLink, { kind: 'crosshair' }>;
+
 export class ChartLinker {
   private readonly hooks: ChartLinkHooks;
   private scale: { bars: unknown; period: string; scale: LinkScale } | undefined;
@@ -59,6 +61,8 @@ export class ChartLinker {
   private pointed = false;
   /** Where the user points. */
   private pointer: { x: number; y: number; paneId: string } | undefined;
+  /** What another chart points at. */
+  private pointedAt: CrosshairLink | undefined;
 
   constructor(hooks: ChartLinkHooks) {
     this.hooks = hooks;
@@ -81,6 +85,7 @@ export class ChartLinker {
       const { x, y, paneId } = (data ?? {}) as { x?: number; y?: number; paneId?: string };
       if (x === undefined || y === undefined || paneId === undefined) return;
       this.pointer = { x, y, paneId };
+      this.pointedAt = undefined;
       this.pointed = true;
       this.schedule();
     });
@@ -175,6 +180,7 @@ export class ChartLinker {
   /** Another chart moved or is pointed at. */
   take(link: ChartLink): void {
     if (link.kind === 'crosshair') {
+      this.pointedAt = link.bar ? link : undefined;
       this.point(link);
       return;
     }
@@ -205,6 +211,8 @@ export class ChartLinker {
     // What the user last did here is over: another chart leads now
     this.moved = false;
     this.quietly(() => this.goTo(target, width, link));
+    // The crosshair stays at its pixel, where another bar is now
+    if (this.pointedAt) this.point(this.pointedAt);
   }
 
   private goTo(target: LinkTarget, width: number, { at, focus, reveal, period, barSpace, gap }: ChartViewLink): void {
@@ -245,7 +253,7 @@ export class ChartLinker {
     if (Math.abs(distance) >= 1) target.chart.scrollByDistance(distance, 0);
   }
 
-  private point({ bar, symbol, price }: Extract<ChartLink, { kind: 'crosshair' }>): void {
+  private point({ bar, symbol, price }: CrosshairLink): void {
     const target = this.ready();
     if (!target) return;
     this.pointer = undefined;
