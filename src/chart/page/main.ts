@@ -101,6 +101,7 @@ import { pendingDefinition, registerLegendSpinner, spinLegend, SPINNER_TEXT } fr
 import { barLegend, barRange } from './missingPrices';
 import { pendingScripts } from './pendingScripts';
 import { plotAt, type DrawnPlots } from './plotHits';
+import { trackFrames } from './drawNow';
 import { createBarTimeFormatter, isDayPeriod, tradingDayMoment } from './barTime';
 import { HLINE_DEFAULT, assignListColors, fillListColor, recolor, styledMeta, stylePlot } from './styles';
 import { TailCalc, datumReach, formatCountdown, msToPeriodEnd, periodMs } from './liveSeries';
@@ -166,6 +167,7 @@ import { pageHost } from './host';
 
 installTooltips();
 registerLegendSpinner();
+const drawNow = trackFrames(window);
 
 const host = pageHost();
 
@@ -4577,6 +4579,9 @@ host.onMessage((msg) => {
       }
       breakpointPointerGesture = undefined;
       syncBreakpointSelectionUi();
+      break;
+    case 'draw':
+      void drawNow().then(() => host.post({ type: 'drawn', request: msg.request }));
       break;
     case 'end':
       if (state) {

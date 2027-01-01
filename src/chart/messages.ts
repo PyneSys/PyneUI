@@ -21,7 +21,7 @@ import type { PriceScaleId } from './priceScale';
 import type { ScriptStyle, StylePlot } from './scriptStyle';
 
 /** The version of this message contract, sent in `ready`. Raise it on any change. */
-export const CHART_PROTOCOL = 4;
+export const CHART_PROTOCOL = 5;
 
 /** One visual chart marker aggregated from every native source breakpoint on
  * this script that contains the same managed time condition. */
@@ -133,10 +133,15 @@ export type ChartInMessage =
    * script of a chart of its own. The full set; it replaces the last one, and
    * the chart keeps it over a `reset`. */
   | { type: 'styles'; styles: Record<string, ScriptStyle> }
+  /** Draw what was sent so far now, in a hidden tab too, and answer with `drawn`:
+   * the host is about to take a picture of the page. */
+  | { type: 'draw'; request: number }
   | { type: 'end'; bars: number; cancelled: boolean };
 
 export type ChartOutMessage =
   | { type: 'ready'; protocol: number }
+  /** The chart shows everything sent before the `draw` with this number. */
+  | { type: 'drawn'; request: number }
   | { type: 'openCsv'; which: 'plot' | 'trades' }
   | { type: 'editProperties' }
   /** A plot was double-clicked: open its script's settings. A dashboard cell
