@@ -43,7 +43,8 @@ export function placeView(
   const fit = (pixels: number, count: number): number =>
     Math.min(limit.max, Math.max(limit.min, pixels / Math.min(count, Math.max(1, bars.length))));
   const space = view.bars === undefined ? undefined : fit(width, view.bars);
-  const shown = Math.floor(width / (space ?? barSpace));
+  // A width divided by 49 bars and back gives a little less than 49
+  const shown = Math.floor(width / (space ?? barSpace) + 1e-6);
   // The bar in the middle, but no empty half beside the oldest ones
   const right = asked === undefined ? last : Math.max(shown - 1, asked + Math.floor(shown / 2));
   if (right < last) return { barSpace: space, right };

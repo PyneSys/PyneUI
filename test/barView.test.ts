@@ -24,6 +24,12 @@ test('the bar asked for is in the middle', () => {
   assert.deepEqual(placeView(PLOT, { bar: 550 }, 4), { barSpace: undefined, right: 600 });
 });
 
+test('no number of bars is lost to rounding', () => {
+  for (let bars = 16; bars <= 400; bars += 1) {
+    assert.equal(placeView(PLOT, { bar: 550, bars }, 6).right, 500 + Math.floor(bars / 2), `${bars} bars`);
+  }
+});
+
 test('the picture is full of bars at both ends of the data', () => {
   assert.deepEqual(placeView(PLOT, { bar: 52, bars: 100 }, 6), { barSpace: 8, right: 99 });
   assert.deepEqual(placeView(PLOT, { bar: 1045, bars: 100 }, 6), { barSpace: 7.2, right: undefined });

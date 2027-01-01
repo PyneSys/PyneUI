@@ -1035,10 +1035,13 @@ function legendOfLastShown(st: RunState): void {
 /** The bars in sight, for the host. */
 function shownBars(st: RunState): ShownBars | undefined {
   // `from` counts as if there were no space beside the newest bar
-  const { realFrom, to } = st.chart.getVisibleRange();
-  let from = Math.max(0, realFrom);
-  // A bar cut in half by the edge is not in sight
+  const range = st.chart.getVisibleRange();
+  let from = Math.max(0, range.realFrom);
+  let { to } = range;
+  // The range has a bar more than fits at each edge; one cut in half there is not in sight
+  const width = st.chart.getSize(PRICE_PANE_ID, 'main')?.width ?? Infinity;
   if ((barX(st.chart, from) ?? 0) < 0) from += 1;
+  if (to - 1 > from && (barX(st.chart, to - 1) ?? 0) > width) to -= 1;
   const first = st.bars[from];
   const last = st.bars[to - 1];
   if (!first || !last) return undefined;
