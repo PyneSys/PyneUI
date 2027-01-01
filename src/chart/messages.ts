@@ -7,6 +7,7 @@ import type {
   BarRow,
   ColorDeltaRow,
   DrawingEventRecord,
+  DrawingFamily,
   FeedStatusEvent,
   PlotMetaRecord,
   RobustnessReport,
@@ -21,7 +22,7 @@ import type { PriceScaleId } from './priceScale';
 import type { ScriptStyle, StylePlot } from './scriptStyle';
 
 /** The version of this message contract, sent in `ready`. Raise it on any change. */
-export const CHART_PROTOCOL = 5;
+export const CHART_PROTOCOL = 6;
 
 /** One visual chart marker aggregated from every native source breakpoint on
  * this script that contains the same managed time condition. */
@@ -88,6 +89,47 @@ export type ChartCellAction =
   /** The chart's drawings changed: the full set for the dashboard file. */
   | { kind: 'drawings'; symbol: string; records: DrawingRecord[] };
 
+/** A tab of the panel under the chart. */
+export type ChartPanel = 'performance' | 'trades' | 'stats' | 'robustness';
+
+/** What the user set on the chart page itself, which the host has not sent: with
+ * it another page shows the same run the same way. */
+export interface ChartLook {
+  candleStyle: CandleStyleId;
+  priceScale: PriceScaleId;
+  colorScheme: ColorSchemeId;
+  legend: boolean;
+  volume: boolean;
+  /** Switched off in the Layers menu. */
+  hiddenPlots: string[];
+  hiddenDrawings: DrawingFamily[];
+  /** The user's drawings by symbol, unless they are hidden. */
+  drawings: Record<string, DrawingRecord[]>;
+}
+
+/** The part of a chart a picture shows. What is left out stays as it is. The legend tells the
+ * values of the last bar in sight, and the crosshair is off from then on: such a page is for
+ * pictures, not for a user. */
+export interface ChartView {
+  /** The bar in the middle, by a time in ms it is open at... */
+  time?: number;
+  /** ...or by its bar index, which goes first. Without both the newest bar is at the
+   * right edge, unless there is no `bars` either. */
+  bar?: number;
+  /** How many bars wide, as far as the bars get neither too thin nor too wide. */
+  bars?: number;
+  /** The open tab of the panel under a strategy's chart, or null to close it. */
+  panel?: ChartPanel | null;
+}
+
+/** The bars in sight. */
+export interface ShownBars {
+  from: { time: number; bar: number };
+  to: { time: number; bar: number };
+  /** The newest bar is among them. */
+  newest: boolean;
+}
+
 export type ChartInMessage =
   | { type: 'reset'; start: StartEvent }
   /** The chart's run is starting or loads its history: a chart of its own shows a
@@ -133,15 +175,26 @@ export type ChartInMessage =
    * script of a chart of its own. The full set; it replaces the last one, and
    * the chart keeps it over a `reset`. */
   | { type: 'styles'; styles: Record<string, ScriptStyle> }
+  /** Make the page look like another one. Comes after `styles` and before the first
+   * `reset`; with `pixelRatio` the page draws for a screen of that sharpness. */
+  | { type: 'look'; look: ChartLook; pixelRatio?: number }
   /** Draw what was sent so far now, in a hidden tab too, and answer with `drawn`:
-   * the host is about to take a picture of the page. */
-  | { type: 'draw'; request: number }
+   * the host is about to take a picture of the page. With `view` it goes there first. */
+  | { type: 'draw'; request: number; view?: ChartView }
   | { type: 'end'; bars: number; cancelled: boolean };
 
 export type ChartOutMessage =
   | { type: 'ready'; protocol: number }
   /** The chart shows everything sent before the `draw` with this number. */
-  | { type: 'drawn'; request: number }
+  | {
+    type: 'drawn';
+    request: number;
+    look: ChartLook;
+    /** Undefined while there are no bars. */
+    shown?: ShownBars;
+    /** The open tab of the panel; null while it is closed or there is none. */
+    panel: ChartPanel | null;
+  }
   | { type: 'openCsv'; which: 'plot' | 'trades' }
   | { type: 'editProperties' }
   /** A plot was double-clicked: open its script's settings. A dashboard cell

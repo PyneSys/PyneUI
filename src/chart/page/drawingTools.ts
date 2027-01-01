@@ -294,6 +294,19 @@ export class DrawingTools {
     }
   }
 
+  /** Every symbol's drawings, for another page to `take`; none while they are hidden. */
+  all(): Record<string, DrawingRecord[]> {
+    if (this.hidden) return {};
+    const sets = new Map(this.stored);
+    if (this.chart && this.symbolKey !== undefined) sets.set(this.symbolKey, this.snapshot());
+    return Object.fromEntries([...sets].filter(([, records]) => records.length));
+  }
+
+  /** Start from another page's drawings, before there is a chart. */
+  take(sets: Record<string, DrawingRecord[]>): void {
+    for (const [symbol, records] of Object.entries(sets)) this.stored.set(symbol, records);
+  }
+
   /** Put the symbol's drawings on a newly built chart. */
   attach(chart: Chart, symbolKey: string): void {
     this.chart = chart;

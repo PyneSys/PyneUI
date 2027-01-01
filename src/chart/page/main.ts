@@ -65,6 +65,10 @@ import {
   type ChartBreakpointTarget,
   type ChartCellScript,
   type ChartDebugPosition,
+  type ChartLook,
+  type ChartPanel,
+  type ChartView,
+  type ShownBars,
 } from '../messages';
 import { DEFAULT_PRICE_SCALE, PRICE_SCALE_OPTIONS, type PriceScaleId } from '../priceScale';
 import type { PlotStyle, ScriptStyle, StylePlot } from '../scriptStyle';
@@ -102,6 +106,8 @@ import { barLegend, barRange } from './missingPrices';
 import { pendingScripts } from './pendingScripts';
 import { plotAt, type DrawnPlots } from './plotHits';
 import { trackFrames } from './drawNow';
+import { placeView } from './barView';
+import { fixPixelRatio } from './pixelRatio';
 import { createBarTimeFormatter, isDayPeriod, tradingDayMoment } from './barTime';
 import { HLINE_DEFAULT, assignListColors, fillListColor, recolor, styledMeta, stylePlot } from './styles';
 import { TailCalc, datumReach, formatCountdown, msToPeriodEnd, periodMs } from './liveSeries';
@@ -517,6 +523,8 @@ let breakpointPointerGesture:
 let legendVisible = true;
 let compactLegend = false;
 const COMPACT_LEGEND_WIDTH = 720;
+/** The chart library's own limits of the bar width; it ignores a width beyond them. */
+const BAR_SPACE_LIMIT = { min: 1, max: 50 };
 
 /** The Layers toggles are chart-wide for the same reason: a plot switched off
  * must stay off across re-runs of the same script. Held as the live set the
@@ -986,6 +994,107 @@ function barX(chart: Chart, dataIndex: number): number | undefined {
   const point = chart.convertToPixel({ dataIndex }, { paneId: PRICE_PANE_ID });
   const x = Array.isArray(point) ? point[0]?.x : point.x;
   return typeof x === 'number' && Number.isFinite(x) ? x : undefined;
+}
+
+/** Go to the part of the chart a picture is asked of. */
+function showView(st: RunState, view: ChartView): void {
+  if (view.panel !== undefined && !bottomEl?.hidden) {
+    if (view.panel) activeTab = view.panel;
+    setCollapsed(view.panel === null);
+    renderTables();
+  }
+  const width = st.chart.getSize(PRICE_PANE_ID, 'main')?.width;
+  const moves = view.time !== undefined || view.bar !== undefined || view.bars !== undefined;
+  if (!moves || !width || !st.bars.length) return;
+  // The space beside the newest bar is as wide as it is there
+  st.chart.scrollToRealTime(0);
+  const { barSpace, right } = placeView({
+    bars: st.bars,
+    barBase: st.barBase,
+    width,
+    rightOffset: st.chart.getOffsetRightDistance(),
+    limit: BAR_SPACE_LIMIT,
+  }, view, st.chart.getBarSpace().bar);
+  if (barSpace !== undefined) st.chart.setBarSpace(barSpace);
+  st.chart.scrollToRealTime(0);
+  if (right !== undefined) st.chart.scrollToDataIndex(right, 0);
+  legendOfLastShown(st);
+}
+
+/** Have the legend tell the values of the bar at the right edge, as it does while the newest bar
+ * is there: those of a bar out of sight would not belong to the picture. */
+function legendOfLastShown(st: RunState): void {
+  const shown = shownBars(st);
+  const x = shown && !shown.newest ? barX(st.chart, shown.to.bar - st.barBase) : undefined;
+  if (x === undefined) return;
+  // The legend follows the crosshair, which itself has no place in a picture
+  st.chart.setStyles({ crosshair: { show: false } });
+  st.chart.executeAction('onCrosshairChange', { x, y: 0, paneId: PRICE_PANE_ID });
+}
+
+/** The bars in sight, for the host. */
+function shownBars(st: RunState): ShownBars | undefined {
+  // `from` counts as if there were no space beside the newest bar
+  const { realFrom, to } = st.chart.getVisibleRange();
+  let from = Math.max(0, realFrom);
+  // A bar cut in half by the edge is not in sight
+  if ((barX(st.chart, from) ?? 0) < 0) from += 1;
+  const first = st.bars[from];
+  const last = st.bars[to - 1];
+  if (!first || !last) return undefined;
+  return {
+    from: { time: first.timestamp, bar: from + st.barBase },
+    to: { time: last.timestamp, bar: to - 1 + st.barBase },
+    newest: to >= st.bars.length,
+  };
+}
+
+/** What the user set on this page (see `ChartLook`). */
+function currentLook(): ChartLook {
+  return {
+    candleStyle: candleStyleId,
+    priceScale: priceScaleId,
+    colorScheme: colorSchemeId,
+    legend: legendVisible,
+    volume: volumeVisible,
+    hiddenPlots: [...hiddenPlots],
+    hiddenDrawings: [...hiddenDrawings],
+    drawings: drawingTools.all(),
+  };
+}
+
+/** Take over another page's look, before the first run. */
+function applyLook(look: ChartLook): void {
+  candleStyleId = look.candleStyle;
+  applyCandleStyle();
+  priceScaleId = look.priceScale;
+  applyPriceScale();
+  colorSchemeId = look.colorScheme;
+  applyColorScheme();
+  legendVisible = look.legend;
+  applyLegendVisibility();
+  volumeVisible = look.volume;
+  hiddenPlots.clear();
+  for (const plot of look.hiddenPlots) hiddenPlots.add(plot);
+  hiddenDrawings.clear();
+  for (const family of look.hiddenDrawings) hiddenDrawings.add(family);
+  drawingTools.take(look.drawings);
+}
+
+/** Draw all there is, at `view` if one is given, and tell the host what came of it. */
+async function drawFor(request: number, view: ChartView | undefined): Promise<void> {
+  await drawNow();
+  if (view && state) {
+    showView(state, view);
+    await drawNow();
+  }
+  host.post({
+    type: 'drawn',
+    request,
+    look: currentLook(),
+    shown: state && shownBars(state),
+    panel: !bottomEl || bottomEl.hidden || bottomEl.classList.contains('collapsed') ? null : activeTab,
+  });
 }
 
 /**
@@ -3253,7 +3362,7 @@ const tabRobustnessEl = document.getElementById('tab-robustness');
 const tabToggleEl = document.getElementById('tab-toggle');
 const strategyPropertiesEl = document.getElementById('strategy-properties');
 const panelSplitterEl = document.getElementById('panel-splitter');
-let activeTab: 'performance' | 'trades' | 'stats' | 'robustness' = 'trades';
+let activeTab: ChartPanel = 'trades';
 let bottomPanelHeight: number | undefined;
 let panelResizeFrame: number | undefined;
 let selectedTradeIndex: number | undefined;
@@ -4581,7 +4690,11 @@ host.onMessage((msg) => {
       syncBreakpointSelectionUi();
       break;
     case 'draw':
-      void drawNow().then(() => host.post({ type: 'drawn', request: msg.request }));
+      void drawFor(msg.request, msg.view);
+      break;
+    case 'look':
+      if (msg.pixelRatio) fixPixelRatio(window, msg.pixelRatio);
+      applyLook(msg.look);
       break;
     case 'end':
       if (state) {
