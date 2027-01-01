@@ -22,7 +22,7 @@ import type { PriceScaleId } from './priceScale';
 import type { ScriptStyle, StylePlot } from './scriptStyle';
 
 /** The version of this message contract, sent in `ready`. Raise it on any change. */
-export const CHART_PROTOCOL = 7;
+export const CHART_PROTOCOL = 8;
 
 /** One visual chart marker aggregated from every native source breakpoint on
  * this script that contains the same managed time condition. */
@@ -64,6 +64,9 @@ export interface ChartCell {
   movable: boolean;
   /** The host can open a chart in a further window of the dashboard. */
   windows?: boolean;
+  /** The chart moves together with the dashboard's other linked charts. Undefined
+   * where there is no other chart, or the host does not keep it: no such button then. */
+  linked?: boolean;
   /** The user's drawings the dashboard file keeps for the chart. The chart
    * takes them when it first sees `symbol` and owns them from then on, saving
    * every change back with a `drawings` action. */
@@ -81,6 +84,8 @@ export type ChartCellAction =
   /** Fill the whole dashboard with this chart, or put it back in its cell. */
   | { kind: 'toggleMaximize' }
   | { kind: 'removeChart' }
+  /** Link the chart to the others or take it off them: the next `cell` says so. */
+  | { kind: 'setLinked'; linked: boolean }
   /** The cell is dragged by its grip or its toolbar's empty middle: the
    * pointer in the frame's own coordinates.
    * The dashboard page follows the drag; the extension never hears of it. */
@@ -143,6 +148,42 @@ export interface ShownBars {
   newest: boolean;
 }
 
+/** A moment the charts of a dashboard share. */
+export interface LinkMoment {
+  /** In ms. */
+  time: number;
+  /** The same on a calendar of trading days, each from midnight UTC: what two charts of
+   * daily or longer bars go by, as their markets open their days at different times. */
+  day?: number;
+}
+
+/** The time a bar takes. */
+export interface LinkSpan {
+  from: LinkMoment;
+  to: LinkMoment;
+}
+
+/** Where a linked chart is. */
+export interface ChartViewLink {
+  kind: 'view';
+  /** The moment at the right edge, or at the bar last clicked (`focus`); null: the newest bar. */
+  at: LinkMoment | null;
+  focus: boolean;
+  /** The user has just clicked on it: show it, where it is not in sight yet. */
+  reveal?: boolean;
+  /** The chart's timeframe and the width of its bars, for charts of the same timeframe. */
+  period: string;
+  barSpace: number;
+  /** With the newest bar in sight: the space right of it in pixels, for the same charts. */
+  gap?: number;
+}
+
+/** What a chart of a dashboard tells the others, which the dashboard page passes on. */
+export type ChartLink =
+  | ChartViewLink
+  /** The bar the user points at, or null when the pointer left the chart. */
+  | { kind: 'crosshair'; bar: LinkSpan | null; symbol: string; price?: number };
+
 export type ChartInMessage =
   | { type: 'reset'; start: StartEvent }
   /** The chart's run is starting or loads its history: a chart of its own shows a
@@ -150,6 +191,8 @@ export type ChartInMessage =
   | { type: 'loading'; loading: boolean }
   /** A dashboard cell's scripts and actions; each one replaces the last. */
   | { type: 'cell'; cell: ChartCell }
+  /** Another chart of the dashboard moved or is pointed at. */
+  | { type: 'link'; link: ChartLink }
   /** The dashboard chart fills the whole dashboard (or is back in its cell). */
   | { type: 'maximized'; maximized: boolean }
   /** Rows in time order; a row with the last row's timestamp replaces it. */
@@ -233,5 +276,8 @@ export type ChartOutMessage =
   /** What the settings form's Style tab can offer, by script as in `styles`:
    * sent when the history is in, and again when it changes. */
   | { type: 'styleTargets'; targets: Record<string, StylePlot[]> }
+  /** The user moved a dashboard's chart or points at a bar of it: the dashboard page
+   * tells the other charts, the host never hears of it. */
+  | { type: 'link'; link: ChartLink }
   /** A dashboard cell's action (embedded charts only). */
   | { type: 'cell'; action: ChartCellAction };

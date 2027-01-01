@@ -9,7 +9,7 @@
  * where it would land, and moves there on release.
  */
 import type { Host } from '../host';
-import type { ChartInMessage, ChartOutMessage } from '../chart/messages';
+import type { ChartInMessage, ChartLink, ChartOutMessage } from '../chart/messages';
 import { moveInLayout, type DropSide, type LayoutNode, type SplitDirection } from './layout';
 import {
   DASHBOARD_PROTOCOL,
@@ -214,6 +214,8 @@ export function mountDashboard(
   let view: DashboardView | undefined;
   /** The chart filling the whole area, if one does. */
   let maximized: string | undefined;
+  /** Where the linked charts are, for a chart that loads later. */
+  let linkedView: ChartLink | undefined;
   let moving: MoveDrag | undefined;
   /** Ends a splitter drag in progress. */
   let stopDrag: (() => void) | undefined;
@@ -348,9 +350,24 @@ export function mountDashboard(
       onMoveAction(key, phase, x, y);
       return;
     }
+    if (message.type === 'link') {
+      passLink(message.link, key);
+      if (view?.windows) host.post({ type: 'link', link: message.link });
+      return;
+    }
     host.post({ type: 'frame', key, message });
     // A reloaded frame starts in its cell
     if (message.type === 'ready' && key === maximized) postToFrame(key, { type: 'maximized', maximized: true });
+    if (message.type === 'ready' && linkedView) postToFrame(key, { type: 'link', link: linkedView });
+  }
+
+  /** Tell the charts what one of them, or one in another window, tells them. Those behind a
+   * maximized chart hear of it when they are in sight again. */
+  function passLink(link: ChartLink, from?: string): void {
+    if (link.kind === 'view') linkedView = { ...link, reveal: undefined };
+    for (const key of cells.keys()) {
+      if (key !== from && (maximized === undefined || key === maximized)) postToFrame(key, { type: 'link', link });
+    }
   }
 
   function createCell(key: string): Cell {
@@ -453,6 +470,11 @@ export function mountDashboard(
     if (previous !== undefined) postToFrame(previous, { type: 'maximized', maximized: false });
     if (key !== undefined) postToFrame(key, { type: 'maximized', maximized: true });
     render(view?.error === undefined ? view?.layout : undefined);
+    if (previous !== undefined && linkedView) {
+      for (const other of cells.keys()) {
+        if (other !== previous) postToFrame(other, { type: 'link', link: linkedView });
+      }
+    }
   }
 
   function render(layout: LayoutNode | undefined): void {
@@ -511,6 +533,9 @@ export function mountDashboard(
         break;
       case 'chart':
         postToFrame(message.key, message.message);
+        break;
+      case 'link':
+        passLink(message.link);
         break;
     }
   });

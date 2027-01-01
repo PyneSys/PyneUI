@@ -89,6 +89,7 @@ import {
   type EquitySummary,
 } from './equityCurve';
 import { drawRobustness, renderRobustness } from './robustnessView';
+import { ChartLinker } from './chartLink';
 import { LABEL_SIZE, markedBars, markFigures, markText } from './chartMark';
 import { tradeAtTimestamp } from './tradeNavigation';
 import { closeTradeDetails, showTradeDetails } from './tradeDetails';
@@ -1130,7 +1131,7 @@ async function drawFor(request: number, change?: (st: RunState) => void): Promis
 
 /** Go to the part of the chart a picture is asked of. */
 function showPicture(st: RunState, view: ChartView): void {
-  showView(st, view);
+  chartLink.quietly(() => showView(st, view));
   if (view.time !== undefined || view.bar !== undefined || view.bars !== undefined) legendOfLastShown(st);
 }
 
@@ -1150,6 +1151,10 @@ function showPlace(st: RunState, view: ChartView, mark: ChartMark | null): void 
  * that IS the wanted behavior (a live run follows its bars).
  */
 function restoreView(st: RunState): void {
+  chartLink.quietly(() => placeAnchor(st));
+}
+
+function placeAnchor(st: RunState): void {
   const anchor = st.viewAnchor;
   if (!anchor) {
     st.chart.scrollToRealTime(0);
@@ -1437,6 +1442,7 @@ function startRun(start: StartEvent): void {
   chart.subscribeAction('onVisibleRangeChange', (data) =>
     updateRealtimeButton(data as VisibleRange)
   );
+  chartLink.attach(chart);
   chart.subscribeAction('onPaneDrag', () => {
     for (const [id, height] of st.paneHeights) {
       const now = paneOptions(st, id)?.height;
@@ -1603,6 +1609,7 @@ function updateRealtimeButton(range?: VisibleRange): void {
 }
 
 toRealtimeEl?.addEventListener('click', () => {
+  chartLink.toNewest();
   state?.chart.scrollToRealTime(300);
 });
 
@@ -3336,6 +3343,7 @@ function flushLive(st: RunState): void {
  * that ends only takes its pending bars.
  */
 function completeChart(st: RunState, reload: boolean): void {
+  const keptView = st.viewAnchor !== undefined;
   st.dirty = false;
   assignPlotPanes(st);
   if (reload) {
@@ -3346,6 +3354,7 @@ function completeChart(st: RunState, reload: boolean): void {
   }
   // Final position reached; from here the view belongs to the user again.
   st.viewAnchor = undefined;
+  if (reload) chartLink.loaded(keptView);
   rebuildPlotIndicators(st);
   renderPlotList(st);
   ensureDrawingIndicators(st);
@@ -4325,14 +4334,19 @@ const PRESS_OWNED_MS = 600;
 /** When the pointer was last pressed while it had another job. */
 let ownedPressAt = Number.NEGATIVE_INFINITY;
 
+/** The pointer is over something of the user's own. */
+function overOverlay(): boolean {
+  // Absent from KLineChart's published types; without it only drawings lose their precedence
+  const store = (state?.chart as { getChartStore?: () => { getHoverOverlayInfo?: () => { overlay: unknown } } } | undefined)
+    ?.getChartStore?.();
+  return !!store?.getHoverOverlayInfo?.().overlay;
+}
+
 /** The plot under a mouse event, unless something of the user's own lies above it. */
 function plotUnder(event: MouseEvent): PlotMetaRecord | undefined {
   const st = state;
   if (!st || pointerBusy()) return undefined;
-  // Absent from KLineChart's published types; without it only drawings lose their precedence
-  const store = (st.chart as { getChartStore?: () => { getHoverOverlayInfo?: () => { overlay: unknown } } })
-    .getChartStore?.();
-  if (store?.getHoverOverlayInfo?.().overlay) return undefined;
+  if (overOverlay()) return undefined;
   for (const [paneId, drawn] of st.drawnPlots) {
     const bounds = st.chart.getDom(paneId, 'main')?.getBoundingClientRect();
     if (!bounds) continue;
@@ -4356,6 +4370,74 @@ container.addEventListener('dblclick', (event) => {
   if (currentCell()) cellAction({ kind: 'editScript', id: plot.script ?? '' });
   else host.post({ type: 'editScript' });
 });
+
+// --- Linked charts of a dashboard --------------------------------------------
+
+const linkNoteEl = document.getElementById('link-note');
+
+const chartLink = new ChartLinker({
+  target: () => state && {
+    chart: state.chart,
+    bars: state.bars,
+    period: dataPresentation(state).period,
+    timezone: state.start.syminfo.timezone,
+    symbol: dataPresentation(state).symbol,
+    ready: state.live || state.ended,
+  },
+  post: (link) => {
+    if (currentCell()) host.post({ type: 'link', link });
+  },
+  linked: () => currentCell()?.linked,
+  onPointed: (index) => {
+    dataWindowHover = index;
+    refreshDataWindow();
+  },
+  onNoBars: (noBars) => {
+    if (!linkNoteEl) return;
+    const first = noBars ? state?.bars[0] : undefined;
+    linkNoteEl.hidden = !first;
+    if (first) linkNoteEl.textContent = `No bars before ${barTime(first.timestamp)}`;
+  },
+  pricePane: PRICE_PANE_ID,
+  barSpaceLimit: BAR_SPACE_LIMIT,
+});
+
+/** How long a click on a plot waits for the second one of a double-click, in ms. */
+const DOUBLE_CLICK_MS = 300;
+let linkPress: { x: number; y: number } | undefined;
+let linkClickTimer: ReturnType<typeof setTimeout> | undefined;
+
+/** A mouse event is over the bars or a script's pane, not over an axis. */
+function overBars(st: RunState, event: MouseEvent): boolean {
+  return [PRICE_PANE_ID, ...st.drawnPlots.keys()].some((paneId) => {
+    const bounds = st.chart.getDom(paneId, 'main')?.getBoundingClientRect();
+    return !!bounds && event.clientX >= bounds.left && event.clientX < bounds.right &&
+      event.clientY >= bounds.top && event.clientY < bounds.bottom;
+  });
+}
+
+container.addEventListener('pointerdown', (event) => {
+  clearTimeout(linkClickTimer);
+  linkPress = event.button === 0 && !pointerBusy() && !overOverlay()
+    ? { x: event.clientX, y: event.clientY } : undefined;
+}, true);
+container.addEventListener('click', (event) => {
+  const press = linkPress;
+  linkPress = undefined;
+  const moved = press && Math.hypot(event.clientX - press.x, event.clientY - press.y);
+  if (moved === undefined || moved > BREAKPOINT_CLICK_DRAG_THRESHOLD_PX || event.detail > 1) return;
+  if (!state || !currentCell()?.linked || !overBars(state, event)) return;
+  const x = event.clientX - container.getBoundingClientRect().left;
+  if (plotUnder(event)) linkClickTimer = setTimeout(() => chartLink.reveal(x), DOUBLE_CLICK_MS);
+  else chartLink.reveal(x);
+});
+container.addEventListener('mouseleave', () => chartLink.leave());
+// A tap ends the crosshair a long press started, without an event of the chart library
+window.addEventListener('touchend', () => setTimeout(() => {
+  const store = (state?.chart as { getChartStore?: () => { getCrosshair?: () => { paneId?: string } } } | undefined)
+    ?.getChartStore?.();
+  if (store?.getCrosshair && store.getCrosshair().paneId === undefined) chartLink.leave();
+}), { passive: true });
 
 // The hand over a plot says that it can be clicked. KLineChart learns what the
 // pointer is over from the same `mousemove`, on an element inside this one.
@@ -4616,6 +4698,7 @@ initDashboardCell({
     if (state) syncPendingScripts(state);
     syncBusy();
     syncLiveStatus();
+    chartLink.sync();
   },
 });
 
@@ -4623,6 +4706,9 @@ host.onMessage((msg) => {
   switch (msg.type) {
     case 'maximized':
       setMaximized(msg.maximized);
+      break;
+    case 'link':
+      chartLink.take(msg.link);
       break;
     case 'loading':
       hostLoading = msg.loading;

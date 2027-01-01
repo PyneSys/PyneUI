@@ -1,6 +1,6 @@
 /**
  * A chart inside a dashboard cell (`body.embedded`): the cell's grip and toolbar
- * buttons ("Add script", split, full chart, remove), its split menu (a chart
+ * buttons ("Add script", link, split, full chart, remove), its split menu (a chart
  * beside this one, or in a new window), and what the Layers menu needs to group
  * the plots by script. The dashboard sends the cell's scripts and limits as
  * `cell` messages; the buttons answer with `cell` actions. A chart tab has none
@@ -19,6 +19,7 @@ export interface DashboardCellHooks {
 
 const addScriptEl = document.getElementById('tb-add-script') as HTMLButtonElement | null;
 const splitEl = document.getElementById('tb-split') as HTMLButtonElement | null;
+const linkEl = document.getElementById('tb-link') as HTMLButtonElement | null;
 const fullChartEl = document.getElementById('tb-full-chart') as HTMLButtonElement | null;
 const removeChartEl = document.getElementById('tb-remove-chart') as HTMLButtonElement | null;
 const layersEl = document.getElementById('tb-layers') as HTMLButtonElement | null;
@@ -207,6 +208,16 @@ function initMoveHandle(handle: HTMLElement, canMove: () => boolean): void {
   });
 }
 
+function syncLinkButton(): void {
+  if (!linkEl) return;
+  const linked = cell?.linked;
+  linkEl.hidden = linked === undefined;
+  linkEl.setAttribute('aria-pressed', String(linked === true));
+  linkEl.title = linked
+    ? 'Linked: the chart moves together with the other linked charts'
+    : 'Not linked: the chart moves on its own';
+}
+
 export function setCell(next: ChartCell): void {
   cell = next;
   if (moveEl) moveEl.hidden = !next.movable;
@@ -215,6 +226,7 @@ export function setCell(next: ChartCell): void {
     addScriptEl.disabled = next.addScriptBlocked !== undefined;
     addScriptEl.title = next.addScriptBlocked ?? 'Add an indicator or a strategy to this chart';
   }
+  syncLinkButton();
   if (splitEl && splitPopupEl && !splitPopupEl.hidden) openSplitPopup(false);
   syncLayersMark();
   hooks?.onChange();
@@ -242,6 +254,7 @@ export function initDashboardCell(cellHooks: DashboardCellHooks): void {
       cell?.movable === true && !document.body.classList.contains('maximized'));
   }
   addScriptEl?.addEventListener('click', () => cellAction({ kind: 'addScript' }));
+  linkEl?.addEventListener('click', () => cellAction({ kind: 'setLinked', linked: cell?.linked === false }));
   fullChartEl?.addEventListener('click', () => cellAction({ kind: 'toggleMaximize' }));
   removeChartEl?.addEventListener('click', () => cellAction({ kind: 'removeChart' }));
   splitEl?.addEventListener('click', (event) => {

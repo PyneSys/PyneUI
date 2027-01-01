@@ -5,11 +5,11 @@
  * The chart's toolbar and Layers menu carry the cell's own controls (`cell`
  * messages of the chart protocol).
  */
-import type { ChartCell, ChartInMessage, ChartOutMessage } from '../chart/messages';
+import type { ChartCell, ChartInMessage, ChartLink, ChartOutMessage } from '../chart/messages';
 import type { DropSide, LayoutNode } from './layout';
 
 /** The version of this contract, posted with `ready`. */
-export const DASHBOARD_PROTOCOL = 2;
+export const DASHBOARD_PROTOCOL = 3;
 
 export type DashboardChartState = ChartCell['state'];
 
@@ -34,17 +34,24 @@ export interface DashboardView {
   layout: LayoutNode | undefined;
   /** Each chart's runner state; the iframe shows the rest (see `ChartCell`). */
   charts: Record<string, DashboardViewChart>;
+  /** Further windows show other charts of the dashboard: the page posts what its
+   * charts tell each other (`link`), for the host to pass on to those windows. */
+  windows?: boolean;
   /** The dashboard cannot be shown: why. */
   error?: string;
 }
 
 export type DashboardInMessage =
   | { type: 'view'; view: DashboardView }
-  | { type: 'chart'; key: string; message: ChartInMessage };
+  | { type: 'chart'; key: string; message: ChartInMessage }
+  /** A chart in another window of the dashboard moved or is pointed at. */
+  | { type: 'link'; link: ChartLink };
 
 export type DashboardOutMessage =
   | { type: 'ready'; protocol: number }
   | { type: 'frame'; key: string; message: ChartOutMessage }
+  /** A chart moved or is pointed at (only with the view's `windows`). */
+  | { type: 'link'; link: ChartLink }
   /** The empty dashboard's "Add chart". */
   | { type: 'addChart' }
   | { type: 'resize'; path: number[]; sizes: number[] }

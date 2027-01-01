@@ -6,6 +6,7 @@ export { markedBars, markFigures, type MarkPlace } from './page/chartMark';
 export { ColorTrack } from './page/colorTrack';
 export { DrawingStore, drawDrawings, makeXResolver } from './page/drawings';
 export { axisTicks, calculateEquitySummary, equityPointAtX, formatAxis } from './page/equityCurve';
+export { LinkScale, periodLength } from './page/linkTime';
 export * from './page/liveSeries';
 export { plotAt } from './page/plotHits';
 export { buildHlineFigure, drawAreas, drawFills, drawMarkers, drawSteplines, plotColor } from './page/plotStyles';

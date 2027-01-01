@@ -42,8 +42,9 @@ export function initToolbarOverflow(onLayout: () => void): void {
     return { control, button, entry };
   });
   // Keep the drawing tools toggle, the instrument, timeframe, a dashboard
-  // cell's "Add script" and the status visible for as long as possible.
-  const kept = ['tb-drawings', 'tb-data', 'tb-timeframe', 'tb-add-script'];
+  // cell's "Add script", whether it is linked and the status visible for as
+  // long as possible.
+  const kept = ['tb-drawings', 'tb-data', 'tb-timeframe', 'tb-add-script', 'tb-link'];
   const compactable = Array.from(row.querySelectorAll<HTMLElement>('[data-compact]'));
   const hideOrder = [
     ...items.filter(({ button }) => button && !kept.includes(button.id)).reverse(),

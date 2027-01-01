@@ -74,6 +74,13 @@ const CELL_GROUP = `  <div class="toolbar-group">
         <circle cx="3" cy="12" r="1.2"></circle><circle cx="7" cy="12" r="1.2"></circle>
       </svg>
     </div>
+    <button id="tb-link" class="icon-button" title="Link the chart to the others"
+            aria-label="Move together with the other charts" aria-pressed="false" hidden>
+      <svg viewBox="0 0 20 20" aria-hidden="true">
+        <path d="M8.5 11.5a3 3 0 0 0 4.3 0l2.8-2.8a3 3 0 0 0-4.3-4.3l-1 1M11.5 8.5a3 3 0 0 0-4.3 0l-2.8 2.8a3 3 0 0 0 4.3 4.3l1-1"></path>
+        <path class="unlinked-mark" d="M4 4l12 12"></path>
+      </svg>
+    </button>
     <button id="tb-split" class="icon-button" title="Add a chart beside this one or in a new window"
             aria-label="Add a chart beside this one or in a new window" aria-pressed="false" aria-haspopup="menu">
       <svg viewBox="0 0 20 20" aria-hidden="true">
@@ -754,6 +761,16 @@ ${(opts.headScripts ?? []).map((script) => scriptTag(script, opts.nonce) + '\n')
     border-color: var(--pc-button-background, #0e639c);
   }
   #to-realtime[hidden] { display: none; }
+  /* Most charts are linked, so it is the one that is not that stands out */
+  #tb-link[aria-pressed="true"] .unlinked-mark { display: none; }
+  #tb-link[aria-pressed="false"] { color: var(--pc-descriptionForeground); }
+  #link-note {
+    position: absolute; left: 10px; bottom: 36px; z-index: 5; padding: 3px 8px;
+    border: 1px solid var(--pc-panel-border); border-radius: 4px;
+    background: var(--pc-editorWidget-background, #252526); color: var(--pc-descriptionForeground);
+    font-size: 11px; pointer-events: none;
+  }
+  #link-note[hidden] { display: none; }
   #bottom {
     flex: 0 0 auto; height: var(--bottom-height, min(300px, 42vh));
     min-height: 0; display: flex; flex-direction: column;
@@ -1093,6 +1110,7 @@ ${opts.embedded ? CELL_GROUP : CSV_GROUP}
     <input type="datetime-local" id="tb-goto-input" step="1">
     <button id="tb-goto-do">Go</button>
   </div>
+  <div id="link-note" role="status" hidden></div>
   <button id="to-realtime" title="Scroll to the latest bar" hidden>⇥</button>
   <div id="scale-controls" hidden>
     <button id="sc-auto" title="Auto fit the price scale to the visible bars"
