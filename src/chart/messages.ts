@@ -22,7 +22,7 @@ import type { PriceScaleId } from './priceScale';
 import type { ScriptStyle, StylePlot } from './scriptStyle';
 
 /** The version of this message contract, sent in `ready`. Raise it on any change. */
-export const CHART_PROTOCOL = 6;
+export const CHART_PROTOCOL = 7;
 
 /** One visual chart marker aggregated from every native source breakpoint on
  * this script that contains the same managed time condition. */
@@ -105,11 +105,24 @@ export interface ChartLook {
   hiddenDrawings: DrawingFamily[];
   /** The user's drawings by symbol, unless they are hidden. */
   drawings: Record<string, DrawingRecord[]>;
+  /** What the host marked with `show`, while it is there. */
+  mark: ChartMark | null;
 }
 
-/** The part of a chart a picture shows. What is left out stays as it is. The legend tells the
- * values of the last bar in sight, and the crosshair is off from then on: such a page is for
- * pictures, not for a user. */
+/** A mark on some bars of the chart. The user takes it away with a click on its label, and the
+ * next run does too: its bars may mean nothing there. */
+export interface ChartMark {
+  /** A time in ms its first bar is open at. */
+  from: number;
+  /** The same of its last bar; without it the mark is on one bar. */
+  to?: number;
+  /** What it says; the time of the bar when left out. */
+  label?: string;
+}
+
+/** A part of a chart to go to. What is left out stays as it is. For a picture (`draw`) the legend
+ * tells the values of the last bar in sight, and the crosshair is off from then on: such a page is
+ * not for a user. */
 export interface ChartView {
   /** The bar in the middle, by a time in ms it is open at... */
   time?: number;
@@ -181,11 +194,14 @@ export type ChartInMessage =
   /** Draw what was sent so far now, in a hidden tab too, and answer with `drawn`:
    * the host is about to take a picture of the page. With `view` it goes there first. */
   | { type: 'draw'; request: number; view?: ChartView }
+  /** Take the user to a part of the chart, mark it, and answer with `drawn`. The mark
+   * replaces the last one. */
+  | { type: 'show'; request: number; view: ChartView; mark: ChartMark | null }
   | { type: 'end'; bars: number; cancelled: boolean };
 
 export type ChartOutMessage =
   | { type: 'ready'; protocol: number }
-  /** The chart shows everything sent before the `draw` with this number. */
+  /** The chart shows everything sent before the `draw` or `show` with this number. */
   | {
     type: 'drawn';
     request: number;

@@ -1,5 +1,5 @@
 /**
- * Which bars a picture of the chart shows: the sums behind a `ChartView`.
+ * Which bars the chart shows when it is sent somewhere: the sums behind a `ChartView`.
  */
 import type { ChartView } from '../messages';
 

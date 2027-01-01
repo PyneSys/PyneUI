@@ -66,6 +66,7 @@ import {
   type ChartCellScript,
   type ChartDebugPosition,
   type ChartLook,
+  type ChartMark,
   type ChartPanel,
   type ChartView,
   type ShownBars,
@@ -88,6 +89,7 @@ import {
   type EquitySummary,
 } from './equityCurve';
 import { drawRobustness, renderRobustness } from './robustnessView';
+import { LABEL_SIZE, markedBars, markFigures, markText } from './chartMark';
 import { tradeAtTimestamp } from './tradeNavigation';
 import { closeTradeDetails, showTradeDetails } from './tradeDetails';
 import {
@@ -181,6 +183,7 @@ const UI_TICK_MS = 400;
 const MEASURE_OVERLAY_NAME = 'PyneMeasure';
 const BREAKPOINT_OVERLAY_NAME = 'PyneBreakpoint';
 const DEBUG_OVERLAY_NAME = 'PyneDebugPosition';
+const MARK_OVERLAY_NAME = 'PyneMark';
 const TRADE_MARKER_INDICATOR_NAME = 'PyneTradeMarkers';
 const BREAKPOINT_CLICK_DRAG_THRESHOLD_PX = 4;
 
@@ -330,6 +333,27 @@ registerOverlay<ChartDebugPosition>({
         styles: { color, size: 11, backgroundColor: cssVar('--pc-editor-background', '#1e1e1e'),
           paddingLeft: 4, paddingRight: 4, paddingTop: 2, paddingBottom: 2 } },
     ];
+  },
+});
+
+registerOverlay<string>({
+  name: MARK_OVERLAY_NAME,
+  totalStep: 3,
+  createPointFigures: ({ chart, overlay, coordinates, bounding }) => {
+    const [from, to] = coordinates;
+    if (!from || !to) return [];
+    const color = cssVar('--pc-focusBorder', '#007fd4');
+    const text = markText(overlay.extendData);
+    return markFigures(
+      { from: from.x, to: to.x, barWidth: chart.getBarSpace().bar, width: bounding.width, height: bounding.height },
+      { text, textWidth: utils.calcTextWidth(text, LABEL_SIZE) }, color, withAlpha(color, 0.14),
+      cssVar('--pc-editor-background', isDark() ? '#1e1e1e' : '#ffffff'),
+    );
+  },
+  onClick: () => removeMark(),
+  onRightClick: ({ preventDefault }) => {
+    preventDefault?.();
+    removeMark();
   },
 });
 
@@ -513,6 +537,9 @@ interface ViewAnchor {
 let state: RunState | undefined;
 let debugPosition: ChartDebugPosition | undefined;
 let debugOverlayId: string | undefined;
+/** What the host marked for the user. */
+let chartMark: ChartMark | null = null;
+let markOverlayId: string | undefined;
 let chartBreakpointTargets: ChartBreakpointTarget[] = [];
 let breakpointSelectionLabel: string | undefined;
 let breakpointPointerGesture:
@@ -996,7 +1023,7 @@ function barX(chart: Chart, dataIndex: number): number | undefined {
   return typeof x === 'number' && Number.isFinite(x) ? x : undefined;
 }
 
-/** Go to the part of the chart a picture is asked of. */
+/** Go to a part of the chart. */
 function showView(st: RunState, view: ChartView): void {
   if (view.panel !== undefined && !bottomEl?.hidden) {
     if (view.panel) activeTab = view.panel;
@@ -1018,7 +1045,6 @@ function showView(st: RunState, view: ChartView): void {
   if (barSpace !== undefined) st.chart.setBarSpace(barSpace);
   st.chart.scrollToRealTime(0);
   if (right !== undefined) st.chart.scrollToDataIndex(right, 0);
-  legendOfLastShown(st);
 }
 
 /** Have the legend tell the values of the bar at the right edge, as it does while the newest bar
@@ -1063,6 +1089,7 @@ function currentLook(): ChartLook {
     hiddenPlots: [...hiddenPlots],
     hiddenDrawings: [...hiddenDrawings],
     drawings: drawingTools.all(),
+    mark: chartMark,
   };
 }
 
@@ -1082,13 +1109,14 @@ function applyLook(look: ChartLook): void {
   hiddenDrawings.clear();
   for (const family of look.hiddenDrawings) hiddenDrawings.add(family);
   drawingTools.take(look.drawings);
+  chartMark = look.mark;
 }
 
-/** Draw all there is, at `view` if one is given, and tell the host what came of it. */
-async function drawFor(request: number, view: ChartView | undefined): Promise<void> {
+/** Draw all there is, then what `change` does to it, and tell the host what came of it. */
+async function drawFor(request: number, change?: (st: RunState) => void): Promise<void> {
   await drawNow();
-  if (view && state) {
-    showView(state, view);
+  if (change && state) {
+    change(state);
     await drawNow();
   }
   host.post({
@@ -1098,6 +1126,22 @@ async function drawFor(request: number, view: ChartView | undefined): Promise<vo
     shown: state && shownBars(state),
     panel: !bottomEl || bottomEl.hidden || bottomEl.classList.contains('collapsed') ? null : activeTab,
   });
+}
+
+/** Go to the part of the chart a picture is asked of. */
+function showPicture(st: RunState, view: ChartView): void {
+  showView(st, view);
+  if (view.time !== undefined || view.bar !== undefined || view.bars !== undefined) legendOfLastShown(st);
+}
+
+/** Take the user to a part of the chart and mark it. */
+function showPlace(st: RunState, view: ChartView, mark: ChartMark | null): void {
+  unfreezeChart();
+  // The host may have just made room for the chart, and a hidden tab is not told of a new size
+  st.chart.resize();
+  showView(st, view);
+  chartMark = mark;
+  syncMark(st);
 }
 
 /**
@@ -1283,6 +1327,7 @@ function startRun(start: StartEvent): void {
     // Same script, same feed: hold the picture over the teardown and refill.
     // A different feed must not keep showing bars it no longer draws.
     if (viewAnchor) freezeChart();
+    chartMark = null;
     stopLegendSpin();
     dispose(state.chart);
   }
@@ -1409,6 +1454,7 @@ function startRun(start: StartEvent): void {
   // linear.
   applyPriceScale();
   debugOverlayId = undefined;
+  markOverlayId = undefined;
   syncDebugPosition(state);
   syncBreakpointOverlays(state);
   syncPendingScripts(state);
@@ -1463,6 +1509,32 @@ function syncDebugPosition(st: RunState): void {
     zLevel: 101,
   });
   if (typeof id === 'string') debugOverlayId = id;
+}
+
+/** Draw the mark anew, or not at all when its bars are gone. */
+function syncMark(st: RunState): void {
+  if (markOverlayId) st.chart.removeOverlay({ id: markOverlayId });
+  markOverlayId = undefined;
+  const bars = chartMark && markedBars(st.bars, chartMark);
+  if (!chartMark || !bars) {
+    // While a run loads, the bars are still to come
+    if (st.bars.length) chartMark = null;
+    return;
+  }
+  const id = st.chart.createOverlay({
+    name: MARK_OVERLAY_NAME,
+    paneId: PRICE_PANE_ID,
+    points: [{ timestamp: bars.from }, { timestamp: bars.to }],
+    extendData: chartMark.label || barTime(bars.from),
+    lock: true,
+    zLevel: 99,
+  });
+  if (typeof id === 'string') markOverlayId = id;
+}
+
+function removeMark(): void {
+  chartMark = null;
+  if (state) syncMark(state);
 }
 
 function syncBreakpointOverlays(st: RunState): void {
@@ -3183,6 +3255,7 @@ function rebaseBars(st: RunState, base: number): void {
   st.chart.resetData();
   restoreView(st);
   st.viewAnchor = undefined;
+  syncMark(st);
 }
 
 /** Drop the drawings whose bars are before the chart's first bar. */
@@ -3277,6 +3350,7 @@ function completeChart(st: RunState, reload: boolean): void {
   renderPlotList(st);
   ensureDrawingIndicators(st);
   syncBreakpointOverlays(st);
+  syncMark(st);
   if (!isFrozen()) renderDrawingTables(st);
   ensureTradeMarkerIndicator(st);
   if (st.robustness) {
@@ -4384,9 +4458,13 @@ document.addEventListener('keydown', (event) => {
     event.preventDefault();
     return;
   }
-  if (!measureDrawing) return;
-  event.preventDefault();
-  removeMeasurement();
+  if (measureDrawing) {
+    event.preventDefault();
+    removeMeasurement();
+  } else if (chartMark) {
+    event.preventDefault();
+    removeMark();
+  }
 });
 
 // Close the plots popup on any click outside it (and outside its button).
@@ -4693,7 +4771,12 @@ host.onMessage((msg) => {
       syncBreakpointSelectionUi();
       break;
     case 'draw':
-      void drawFor(msg.request, msg.view);
+      void drawFor(msg.request, (st) => {
+        if (msg.view) showPicture(st, msg.view);
+      });
+      break;
+    case 'show':
+      void drawFor(msg.request, (st) => showPlace(st, msg.view, msg.mark));
       break;
     case 'look':
       if (msg.pixelRatio) fixPixelRatio(window, msg.pixelRatio);
